@@ -79,8 +79,14 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
 
   const images: Array<[string, string]> = [
     ['title_bg', './assets/title_bg.png'],
-    // Interior Karinderya map (all 5 outdoor maps render on crisp Nano Banana flat tilemap + 100% sprites!)
+    // Revamped Organic Terrain Maps (farm_map_v16 clean organic ground + Plaza, Barrio, Forest, River & Interior)
+    ['map_farm', './assets/maps/farm_map_v16.png'],
+    ['map_plaza', './assets/maps/plaza_map.png'],
+    ['map_barrio', './assets/maps/barrio_map.png'],
+    ['map_forest', './assets/maps/forest_map.png'],
+    ['map_river', './assets/maps/river_map.png'],
     ['map_interior', './assets/maps/interior_map.png'],
+    ['plaza_arch_fg', './assets/maps/plaza_arch_fg.png'],
     // Nano Banana Crop Stages & Combat/Weather FX
     ['crop_seed', './assets/fx/crop_seed.png'],
     ['crop_sprout', './assets/fx/crop_sprout.png'],

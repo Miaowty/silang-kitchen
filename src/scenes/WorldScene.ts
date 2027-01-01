@@ -631,12 +631,28 @@ export class WorldScene extends Phaser.Scene {
         for (const l of lampCoords) {
           this.glowHalos.push(this.add.circle(l.x, l.y, 26, 0xffc857, 0.14).setDepth(l.y + 40));
         }
-        // Warm Blacksmith forge hearth glow
-        this.glowHalos.push(this.add.circle(39 * 16, 9 * 16 + 8, 30, 0xff7a2f, 0.16).setDepth(9 * 16 + 40));
-      } else if (this.zoneDef.id === 'farm') {
-        // Warm Eatery front porch lantern halos
-        this.glowHalos.push(this.add.circle(13 * 16 + 8, 12 * 16 - 4, 22, 0xffc857, 0.12).setDepth(14 * 16));
-        this.glowHalos.push(this.add.circle(18 * 16 + 8, 12 * 16 - 4, 22, 0xffc857, 0.12).setDepth(14 * 16));
+        // Live 4-frame Nano Banana forge fire centered inside the painted Blacksmith arched hearth
+        const fireX = 41.15 * 16;
+        const fireY = 9.4 * 16;
+        const fireImg = this.add
+          .image(fireX, fireY, 'fx_fire_0')
+          .setOrigin(0.5, 1)
+          .setDisplaySize(16, 16)
+          .setDepth(fireY + 6);
+        this.animatedWorldSprites.push({
+          img: fireImg,
+          prefix: 'fx_fire_',
+          frames: 4,
+          fps: 9.5,
+        });
+        this.glowHalos.push(this.add.circle(fireX, fireY - 6, 30, 0xff7a2f, 0.18).setDepth(fireY + 20));
+        // Live drifting Nano Banana smoke puffs from the Blacksmith brick chimney
+        this.chimneyEmitters.push({
+          x: 41.2 * 16,
+          y: 2.8 * 16,
+          depth: 400,
+          timer: 0.4,
+        });
       }
       return;
     }
