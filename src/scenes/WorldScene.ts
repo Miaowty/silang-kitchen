@@ -620,40 +620,6 @@ export class WorldScene extends Phaser.Scene {
       for (const ov of this.zoneDef.foregroundOverlays ?? []) {
         this.add.image(ov.x, ov.y, ov.key).setOrigin(0, 0).setDisplaySize(ov.w, ov.h).setDepth(ov.depth);
       }
-
-      if (this.zoneDef.id === 'plaza') {
-        const lampCoords = [
-          { x: 15 * 16 + 8, y: 12 * 16 + 10 },
-          { x: 32 * 16 + 8, y: 12 * 16 + 10 },
-          { x: 15 * 16 + 8, y: 23 * 16 + 10 },
-          { x: 32 * 16 + 8, y: 23 * 16 + 10 },
-        ];
-        for (const l of lampCoords) {
-          this.glowHalos.push(this.add.circle(l.x, l.y, 26, 0xffc857, 0.14).setDepth(l.y + 40));
-        }
-        // Live 4-frame Nano Banana forge fire centered inside the painted Blacksmith arched hearth
-        const fireX = 41.15 * 16;
-        const fireY = 9.4 * 16;
-        const fireImg = this.add
-          .image(fireX, fireY, 'fx_fire_0')
-          .setOrigin(0.5, 1)
-          .setDisplaySize(16, 16)
-          .setDepth(fireY + 6);
-        this.animatedWorldSprites.push({
-          img: fireImg,
-          prefix: 'fx_fire_',
-          frames: 4,
-          fps: 9.5,
-        });
-        this.glowHalos.push(this.add.circle(fireX, fireY - 6, 30, 0xff7a2f, 0.18).setDepth(fireY + 20));
-        // Live drifting Nano Banana smoke puffs from the Blacksmith brick chimney
-        this.chimneyEmitters.push({
-          x: 41.2 * 16,
-          y: 2.8 * 16,
-          depth: 400,
-          timer: 0.4,
-        });
-      }
       return;
     }
 
@@ -1377,17 +1343,21 @@ export class WorldScene extends Phaser.Scene {
         });
       }
     } else if (this.zoneDef.id === 'forest') {
-      // Diagonal dappled canopy sunlight shafts
+      // Soft feathered diagonal canopy dappled sunlight (nested ellipses avoid hard rectangle borders)
       const shafts = [
-        { x: 180, y: 200, w: 66, h: 360 },
-        { x: 410, y: 220, w: 78, h: 380 },
-        { x: 600, y: 180, w: 58, h: 340 },
+        { x: 185, y: 230, w: 86, h: 460 },
+        { x: 415, y: 250, w: 100, h: 490 },
+        { x: 605, y: 220, w: 78, h: 450 },
       ];
       for (const s of shafts) {
         this.add
-          .rectangle(s.x, s.y, s.w, s.h, 0xfff3be, 0.065)
+          .ellipse(s.x, s.y, s.w, s.h, 0xfff3be, 0.028)
           .setRotation(-0.48)
           .setDepth(8500);
+        this.add
+          .ellipse(s.x, s.y, s.w * 0.56, s.h * 0.78, 0xfff7d4, 0.024)
+          .setRotation(-0.48)
+          .setDepth(8501);
       }
       // Drifting green leaves
       for (let i = 0; i < 10; i++) {

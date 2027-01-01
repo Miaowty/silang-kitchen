@@ -480,18 +480,25 @@ describe('Silang Kitchen — GameStateManager & World Integrity', () => {
     expect(ZONES.barrio.portals.some((p) => p.toZone === 'plaza')).toBe(true);
   });
 
-  it('uses revamped organic terrain maps with standalone Farmyard & Barrio sprites and unobstructed landmarks', () => {
+  it('uses clean organic terrain maps across all 5 zones with standalone building, fountain, arch, and dock sprites', () => {
     for (const zoneId of ZONE_ORDER) {
       const z = ZONES[zoneId];
       expect(z.mapKey, `${zoneId} should reference its organic terrain map`).toBeDefined();
     }
 
-    // Revamped Farmyard places Lola's Karinderya, scarecrow, bench, banga & trees as standalone sprites
+    // Revamped Farmyard standalone sprites
     expect(ZONES.farm.landmarks.some((l) => l.spriteKey === 'building_eatery')).toBe(true);
     expect(ZONES.farm.props.some((p) => p.spriteKey === 'decor_scarecrow')).toBe(true);
     expect(ZONES.farm.props.some((p) => p.spriteKey === 'decor_bench')).toBe(true);
-    // Barrio Residences places all 4 houses & 2 courtyard benches as standalone sprites
+    // Revamped Town Plaza standalone buildings, 4-frame animated fountain & fiesta arch
+    expect(ZONES.plaza.landmarks.some((l) => l.spriteKey === 'building_market')).toBe(true);
+    expect(ZONES.plaza.landmarks.some((l) => l.spriteKey === 'building_blacksmith')).toBe(true);
+    expect(ZONES.plaza.props.some((p) => p.spriteKey === 'decor_fountain')).toBe(true);
+    expect(ZONES.plaza.props.some((p) => p.spriteKey === 'decor_fiesta_arch')).toBe(true);
+    // Barrio Residences 4 houses & 2 benches
     expect(ZONES.barrio.props.filter((p) => p.spriteKey.startsWith('house_')).length).toBe(4);
     expect(ZONES.barrio.props.filter((p) => p.spriteKey === 'decor_bench').length).toBe(2);
+    // Revamped Riverbank standalone wooden fishing dock
+    expect(ZONES.river.props.some((p) => p.spriteKey === 'decor_dock')).toBe(true);
   });
 });

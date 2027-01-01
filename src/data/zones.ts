@@ -179,16 +179,6 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     defaultSpawn: { tx: 6, ty: 17 },
     baseTile: 'grass',
     mapKey: 'map_plaza',
-    foregroundOverlays: [
-      {
-        key: 'plaza_arch_fg',
-        x: 18 * 16,
-        y: 2 * 16,
-        w: 13 * 16,
-        h: 5 * 16,
-        depth: 900,
-      },
-    ],
     paths: [],
     solids: [
       // Perimeter borders leaving West (y:15..19), East (y:15..19 -> Barrio), North (x:21..26), South (x:21..26) open
@@ -200,25 +190,21 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       { x: 0, y: 20, w: 2, h: 12 },
       { x: 46, y: 0, w: 2, h: 15 },
       { x: 46, y: 20, w: 2, h: 12 },
-      // Wet Market stall & crates
-      { x: 4, y: 4, w: 11, h: 8 },
-      // Blacksmith Forge & outside anvil
-      { x: 33, y: 3, w: 12, h: 8 },
-      { x: 38, y: 12, w: 3, h: 2 },
-      // Central Stone Fountain
-      { x: 20, y: 14, w: 8, h: 6 },
+      // Standalone Palengke Market stall & Panday Blacksmith Forge solid bases
+      { x: 5, y: 5, w: 8, h: 5 },
+      { x: 34, y: 5, w: 9, h: 5 },
       // Community Notice Board & flanking park benches
-      { x: 21, y: 23, w: 6, h: 4 },
+      { x: 22, y: 25, w: 4, h: 2 },
       { x: 16, y: 25, w: 4, h: 2 },
       { x: 28, y: 25, w: 4, h: 2 },
-      // 4 Wrought-iron plaza lamp posts
-      { x: 15, y: 13, w: 1, h: 2 },
-      { x: 32, y: 13, w: 1, h: 2 },
-      { x: 15, y: 24, w: 1, h: 2 },
-      { x: 32, y: 24, w: 1, h: 2 },
-      // Fiesta Arch side bamboo pillars (center road x:21..26 stays open to walk underneath!)
-      { x: 18, y: 9, w: 2, h: 2 },
-      { x: 27, y: 9, w: 3, h: 2 },
+      // 4 Wrought-iron plaza lamp post bases
+      { x: 15, y: 13, w: 1, h: 1 },
+      { x: 32, y: 13, w: 1, h: 1 },
+      { x: 15, y: 25, w: 1, h: 1 },
+      { x: 32, y: 25, w: 1, h: 1 },
+      // Fiesta Arch side bamboo pillars (center road x:21..26 stays wide open to walk underneath!)
+      { x: 20, y: 8, w: 1, h: 2 },
+      { x: 27, y: 8, w: 1, h: 2 },
     ],
     portals: [
       {
@@ -264,18 +250,42 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     ],
     landmarks: [
       {
+        id: 'building_market_stall',
+        tx: 9,
+        ty: 10,
+        spriteKey: 'building_market',
+        interactType: 'market',
+        label: 'Palengke Wet Market (Seeds, Meat & Pantry)',
+        solid: false,
+        displayW: 122,
+        displayH: 104,
+      },
+      {
+        id: 'building_blacksmith_forge',
+        tx: 38,
+        ty: 10,
+        spriteKey: 'building_blacksmith',
+        interactType: 'blacksmith',
+        label: 'Panday Blacksmith & Carpenter (Upgrades & Buildings)',
+        solid: false,
+        displayW: 132,
+        displayH: 110,
+      },
+      {
         id: 'notice_board',
         tx: 24,
         ty: 26,
-        spriteKey: '',
+        spriteKey: 'nature_board',
         interactType: 'notice_board',
         label: 'Notice Board (Optional Quests)',
         solid: false,
+        displayW: 46,
+        displayH: 46,
       },
       {
         id: 'npc_vendor',
         tx: 10,
-        ty: 13,
+        ty: 12,
         spriteKey: 'npc_vendor',
         interactType: 'market',
         label: 'Market Auntie (Wet Market)',
@@ -286,7 +296,7 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       {
         id: 'npc_blacksmith',
         tx: 36,
-        ty: 13,
+        ty: 12,
         spriteKey: 'npc_blacksmith',
         interactType: 'blacksmith',
         label: 'Blacksmith & Carpenter (Upgrades & Farm Buildings)',
@@ -329,12 +339,41 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       },
     ],
     props: [
-      // Cleanly placed barrio-gateway lanterns & lawn accents on open Plaza grass
-      { tx: 42, ty: 14, spriteKey: 'flora_bamboo_lantern', solid: true, w: 20, h: 36 },
-      { tx: 42, ty: 21, spriteKey: 'flora_bamboo_lantern', solid: true, w: 20, h: 36 },
-      { tx: 41, ty: 25, spriteKey: 'flora_sampaguita', solid: false, w: 28, h: 24 },
-      { tx: 10, ty: 27, spriteKey: 'flora_flower_bed', solid: false, w: 34, h: 19 },
-      { tx: 37, ty: 27, spriteKey: 'flora_daisy_marigold', solid: false, w: 30, h: 21 },
+      // Live 4-frame Nano Banana Animated Stone Plaza Fountain centered on the circular cobblestone rings!
+      { tx: 24, ty: 19, spriteKey: 'decor_fountain', solid: true, w: 80, h: 74 },
+      // Swaying Fiesta Banderitas Arch spanning the north cobblestone avenue (walk underneath!)
+      { tx: 24, ty: 9, spriteKey: 'decor_fiesta_arch', solid: false, w: 116, h: 90, depthOffset: 160 },
+      // 2 Wooden Park Benches flanking Notice Board (depthOffset -14 keeps seated NPCs cleanly in front!)
+      { tx: 18, ty: 26, spriteKey: 'decor_bench', solid: false, w: 46, h: 26, depthOffset: -14 },
+      { tx: 30, ty: 26, spriteKey: 'decor_bench', solid: false, w: 46, h: 26, depthOffset: -14 },
+      // 4 Wrought-Iron Plaza Street Lampposts with warm flickering lantern glow
+      { tx: 15, ty: 13, spriteKey: 'decor_lamp', solid: false, w: 22, h: 42 },
+      { tx: 32, ty: 13, spriteKey: 'decor_lamp', solid: false, w: 22, h: 42 },
+      { tx: 15, ty: 25, spriteKey: 'decor_lamp', solid: false, w: 22, h: 42 },
+      { tx: 32, ty: 25, spriteKey: 'decor_lamp', solid: false, w: 22, h: 42 },
+      // Produce barrels beside Market & marigold pots flanking Notice Board
+      { tx: 4, ty: 11, spriteKey: 'decor_barrels', solid: true, w: 32, h: 28 },
+      { tx: 21, ty: 26, spriteKey: 'decor_marigold', solid: false, w: 22, h: 20 },
+      { tx: 27, ty: 26, spriteKey: 'decor_marigold', solid: false, w: 22, h: 20 },
+      // Barrio gateway bamboo lanterns on East avenue grass edges
+      { tx: 44, ty: 14, spriteKey: 'flora_bamboo_lantern', solid: true, w: 20, h: 36 },
+      { tx: 44, ty: 21, spriteKey: 'flora_bamboo_lantern', solid: true, w: 20, h: 36 },
+      // Lush Corner Trees, Flowering Bushes, Flower Beds, Stones & Grass Tufts strictly on grass lawns
+      { tx: 3, ty: 7, spriteKey: 'nature_tree_coconut_fruiting', solid: true, w: 56, h: 72 },
+      { tx: 17, ty: 7, spriteKey: 'flora_mango_tree', solid: true, w: 58, h: 68 },
+      { tx: 31, ty: 7, spriteKey: 'flora_mango_tree', solid: true, w: 58, h: 68 },
+      { tx: 45, ty: 7, spriteKey: 'nature_tree_coconut_fruiting', solid: true, w: 56, h: 72 },
+      { tx: 5, ty: 27, spriteKey: 'nature_tree_coconut_fruiting', solid: true, w: 56, h: 72 },
+      { tx: 43, ty: 27, spriteKey: 'flora_mango_tree', solid: true, w: 58, h: 68 },
+      { tx: 4, ty: 14, spriteKey: 'flora_bougainvillea', solid: false, w: 30, h: 26 },
+      { tx: 4, ty: 22, spriteKey: 'flora_hibiscus', solid: false, w: 28, h: 26 },
+      { tx: 11, ty: 28, spriteKey: 'flora_flower_bed', solid: false, w: 34, h: 19 },
+      { tx: 37, ty: 28, spriteKey: 'flora_daisy_marigold', solid: false, w: 30, h: 21 },
+      { tx: 41, ty: 23, spriteKey: 'flora_sampaguita', solid: false, w: 28, h: 24 },
+      { tx: 10, ty: 23, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
+      { tx: 36, ty: 23, spriteKey: 'flora_grass_emerald', solid: false, w: 24, h: 18 },
+      { tx: 8, ty: 25, spriteKey: 'flora_mossy_boulder', solid: false, w: 28, h: 20 },
+      { tx: 39, ty: 25, spriteKey: 'flora_fern', solid: false, w: 26, h: 21 },
     ],
     forageSpawns: [],
     scavengeSpawns: [],
@@ -487,16 +526,12 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     mapKey: 'map_forest',
     paths: [],
     solids: [
-      // Dense perimeter canopy border leaving South trail (x:20..27) open
-      { x: 0, y: 0, w: 48, h: 6 },
-      { x: 0, y: 0, w: 5, h: 32 },
-      { x: 43, y: 0, w: 5, h: 32 },
-      { x: 0, y: 27, w: 20, h: 5 },
-      { x: 28, y: 27, w: 20, h: 5 },
-      // Inner fallen log & stumps matching organic forest clearing
-      { x: 5, y: 12, w: 5, h: 3 },
-      { x: 13, y: 24, w: 2, h: 2 },
-      { x: 31, y: 23, w: 3, h: 2 },
+      // Dense tropical woodland canopy perimeter leaving South winding dirt trail (x:20..27) open
+      { x: 0, y: 0, w: 48, h: 5 },
+      { x: 0, y: 0, w: 4, h: 32 },
+      { x: 44, y: 0, w: 4, h: 32 },
+      { x: 0, y: 28, w: 20, h: 4 },
+      { x: 28, y: 28, w: 20, h: 4 },
     ],
     portals: [
       {
@@ -512,10 +547,34 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     ],
     landmarks: [],
     props: [
+      // Lush perimeter canopy trees & bamboo framing the clean organic forest floor!
+      { tx: 6, ty: 5, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 14, ty: 5, spriteKey: 'nature_tree_narra', solid: false, w: 56, h: 68 },
+      { tx: 22, ty: 5, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 30, ty: 5, spriteKey: 'nature_tree_narra', solid: false, w: 56, h: 68 },
+      { tx: 38, ty: 5, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 44, ty: 5, spriteKey: 'nature_tree_narra', solid: false, w: 56, h: 68 },
+      { tx: 3, ty: 12, spriteKey: 'nature_tree_narra', solid: false, w: 56, h: 68 },
+      { tx: 3, ty: 20, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 3, ty: 28, spriteKey: 'nature_tree_narra', solid: false, w: 56, h: 68 },
+      { tx: 45, ty: 12, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 45, ty: 20, spriteKey: 'nature_tree_narra', solid: false, w: 56, h: 68 },
+      { tx: 45, ty: 28, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 9, ty: 29, spriteKey: 'nature_bamboo', solid: false, w: 46, h: 56 },
+      { tx: 16, ty: 29, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 32, ty: 29, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 39, ty: 29, spriteKey: 'nature_bamboo', solid: false, w: 46, h: 56 },
+      // Fern rocks, mossy boulders, ferns, wildflowers & trail signpost strictly on woodland grass
+      { tx: 7, ty: 14, spriteKey: 'decor_fern_rock', solid: true, w: 34, h: 28 },
+      { tx: 39, ty: 21, spriteKey: 'decor_fern_rock', solid: true, w: 34, h: 28 },
+      { tx: 40, ty: 12, spriteKey: 'flora_mossy_boulder', solid: true, w: 28, h: 20 },
       { tx: 7, ty: 9, spriteKey: 'flora_fern', solid: false, w: 26, h: 21 },
       { tx: 30, ty: 9, spriteKey: 'flora_fern', solid: false, w: 26, h: 21 },
+      { tx: 8, ty: 22, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
       { tx: 19, ty: 26, spriteKey: 'flora_hibiscus', solid: false, w: 28, h: 26 },
       { tx: 29, ty: 26, spriteKey: 'flora_fern', solid: false, w: 26, h: 21 },
+      { tx: 39, ty: 25, spriteKey: 'flora_grass_emerald', solid: false, w: 24, h: 18 },
+      { tx: 20, ty: 29, spriteKey: 'decor_sign', solid: false, w: 26, h: 30 },
     ],
     forageSpawns: [
       { id: 'f_tam_1', tx: 11, ty: 9, kind: 'tamarind' },
@@ -560,16 +619,16 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     mapKey: 'map_river',
     paths: [],
     solids: [
-      // Northern bamboo groves (leaving NW & NE dirt trails wide open!)
-      { x: 10, y: 0, w: 12, h: 11 },
-      { x: 27, y: 0, w: 10, h: 11 },
+      // Northern bamboo groves (leaving NW & NE winding dirt trails wide open!)
+      { x: 10, y: 0, w: 12, h: 9 },
+      { x: 27, y: 0, w: 10, h: 9 },
       // Side borders below trails
       { x: 0, y: 6, w: 2, h: 16 },
       { x: 46, y: 6, w: 2, h: 16 },
-      // River water LEFT, RIGHT, and BELOW the walkable wooden Fishing Dock (x:21..26, y:22..29)!
+      // River water LEFT, RIGHT, and BELOW the walkable wooden Fishing Dock (x:21..26, y:22..28)!
       { x: 0, y: 22, w: 21, h: 10 },
       { x: 27, y: 22, w: 21, h: 10 },
-      { x: 21, y: 30, w: 6, h: 2 },
+      { x: 21, y: 29, w: 6, h: 3 },
     ],
     portals: [
       {
@@ -627,28 +686,46 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       },
     ],
     props: [
-      { tx: 20, ty: 21, spriteKey: 'flora_bamboo_lantern', solid: true, w: 20, h: 36 },
+      // Walkable Wooden Fishing Dock extending over the sparkling blue river!
+      { tx: 23, ty: 28, spriteKey: 'decor_dock', solid: false, w: 96, h: 118, depthOffset: -300 },
+      // Northern Bamboo Grove canopy & coastal trees on the clean grass lawn
+      { tx: 12, ty: 6, spriteKey: 'nature_bamboo', solid: false, w: 46, h: 56 },
+      { tx: 16, ty: 5, spriteKey: 'nature_bamboo', solid: false, w: 46, h: 56 },
+      { tx: 19, ty: 7, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 29, ty: 7, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 33, ty: 5, spriteKey: 'nature_bamboo', solid: false, w: 46, h: 56 },
+      { tx: 36, ty: 7, spriteKey: 'nature_bamboo', solid: false, w: 46, h: 56 },
+      // Shoreline reeds & water lilies swaying along the foamy river edge
+      { tx: 5, ty: 22, spriteKey: 'decor_reeds', solid: false, w: 34, h: 32 },
+      { tx: 14, ty: 22, spriteKey: 'decor_reeds', solid: false, w: 34, h: 32 },
+      { tx: 31, ty: 22, spriteKey: 'decor_reeds', solid: false, w: 34, h: 32 },
+      { tx: 41, ty: 22, spriteKey: 'decor_reeds', solid: false, w: 34, h: 32 },
+      // Coastal ferns, river boulders, wildflowers & warm dock lantern
       { tx: 4, ty: 12, spriteKey: 'flora_fern', solid: false, w: 26, h: 21 },
+      { tx: 15, ty: 12, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
+      { tx: 33, ty: 12, spriteKey: 'flora_grass_emerald', solid: false, w: 24, h: 18 },
       { tx: 43, ty: 12, spriteKey: 'flora_sampaguita', solid: false, w: 28, h: 24 },
+      { tx: 20, ty: 21, spriteKey: 'flora_bamboo_lantern', solid: true, w: 20, h: 36 },
+      { tx: 27, ty: 21, spriteKey: 'flora_mossy_boulder', solid: true, w: 28, h: 20 },
     ],
     forageSpawns: [
-      { id: 'r_coco_1', tx: 7, ty: 10, kind: 'coconut' },
-      { id: 'r_coco_2', tx: 40, ty: 10, kind: 'coconut' },
+      { id: 'r_coco_1', tx: 9, ty: 10, kind: 'coconut' },
+      { id: 'r_coco_2', tx: 39, ty: 10, kind: 'coconut' },
       { id: 'r_coco_3', tx: 24, ty: 10, kind: 'coconut' },
       { id: 'r_clam_1', tx: 10, ty: 19, kind: 'river_clam' },
       { id: 'r_clam_2', tx: 16, ty: 18, kind: 'river_clam' },
       { id: 'r_clam_3', tx: 32, ty: 19, kind: 'river_clam' },
       { id: 'r_clam_4', tx: 38, ty: 18, kind: 'river_clam' },
-      { id: 'r_ban_1', tx: 7, ty: 14, kind: 'saba_banana' },
-      { id: 'r_ban_2', tx: 39, ty: 14, kind: 'saba_banana' },
+      { id: 'r_ban_1', tx: 11, ty: 13, kind: 'saba_banana' },
+      { id: 'r_ban_2', tx: 37, ty: 13, kind: 'saba_banana' },
     ],
     scavengeSpawns: [
       { id: 'r_bam_1', tx: 23, ty: 6, kind: 'bamboo' },
       { id: 'r_bam_2', tx: 25, ty: 8, kind: 'bamboo' },
-      { id: 'r_bam_3', tx: 9, ty: 12, kind: 'bamboo' },
+      { id: 'r_bam_3', tx: 14, ty: 10, kind: 'bamboo' },
       { id: 'r_ore_1', tx: 4, ty: 15, kind: 'river_ore' },
       { id: 'r_ore_2', tx: 43, ty: 15, kind: 'river_ore' },
-      { id: 'r_ore_3', tx: 29, ty: 14, kind: 'river_ore' },
+      { id: 'r_ore_3', tx: 29, ty: 13, kind: 'river_ore' },
     ],
     enemySpawns: [
       { id: 'e_crab_1', tx: 13, ty: 17, species: 'river_crab' },
