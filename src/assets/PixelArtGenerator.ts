@@ -7,6 +7,7 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     ['tiles_grass', './assets/tiles/grass_patch.png'],
     ['tiles_grass_forest', './assets/tiles/grass_forest_patch.png'],
     ['tiles_dirt', './assets/tiles/dirt_patch.png'],
+    ['tiles_soil_bed', './assets/tiles/soil_bed_patch.png'],
     ['tiles_stone', './assets/tiles/stone_patch.png'],
     ['tiles_sand', './assets/tiles/sand_patch.png'],
     ['tiles_water_0', './assets/tiles/water_patch_0.png'],
@@ -78,14 +79,8 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
 
   const images: Array<[string, string]> = [
     ['title_bg', './assets/title_bg.png'],
-    // Unified Painted Gemini Maps (48x32 outdoor + 30x17 interior)
-    ['map_farm', './assets/maps/farm_map.png'],
-    ['map_plaza', './assets/maps/plaza_map.png'],
-    ['map_barrio', './assets/maps/barrio_map.png'],
-    ['map_forest', './assets/maps/forest_map.png'],
-    ['map_river', './assets/maps/river_map.png'],
+    // Interior Karinderya map (all 5 outdoor maps render on crisp Nano Banana flat tilemap + 100% sprites!)
     ['map_interior', './assets/maps/interior_map.png'],
-    ['plaza_arch_fg', './assets/maps/plaza_arch_fg.png'],
     // Nano Banana Crop Stages & Combat/Weather FX
     ['crop_seed', './assets/fx/crop_seed.png'],
     ['crop_sprout', './assets/fx/crop_sprout.png'],
@@ -113,6 +108,10 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     ['edge_grass_s', './assets/tiles/edge_grass_s.png'],
     ['edge_grass_e', './assets/tiles/edge_grass_e.png'],
     ['edge_grass_w', './assets/tiles/edge_grass_w.png'],
+    ['edge_stone_n', './assets/tiles/edge_stone_n.png'],
+    ['edge_stone_s', './assets/tiles/edge_stone_s.png'],
+    ['edge_stone_e', './assets/tiles/edge_stone_e.png'],
+    ['edge_stone_w', './assets/tiles/edge_stone_w.png'],
     ['edge_foam_n', './assets/tiles/edge_foam_n.png'],
     // Chef
     ['chef_down_0', './assets/sprites/chef_down_0.png'],
@@ -212,6 +211,16 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     ['decor_bench', './assets/decor/plaza_bench.png'],
     ['decor_fiesta_arch', './assets/decor/fiesta_arch.png'],
     ['decor_fountain', './assets/decor/plaza_fountain.png'],
+    ['decor_fountain_0', './assets/decor/plaza_fountain_0.png'],
+    ['decor_fountain_1', './assets/decor/plaza_fountain_1.png'],
+    ['decor_fountain_2', './assets/decor/plaza_fountain_2.png'],
+    ['decor_fountain_3', './assets/decor/plaza_fountain_3.png'],
+    ['fx_fire_0', './assets/fx/forge_fire_0.png'],
+    ['fx_fire_1', './assets/fx/forge_fire_1.png'],
+    ['fx_fire_2', './assets/fx/forge_fire_2.png'],
+    ['fx_fire_3', './assets/fx/forge_fire_3.png'],
+    ['fx_smoke_0', './assets/fx/smoke_0.png'],
+    ['fx_smoke_1', './assets/fx/smoke_1.png'],
     ['decor_barrels', './assets/decor/market_barrels.png'],
     ['decor_marigold', './assets/decor/marigold_pot.png'],
     ['decor_fern_rock', './assets/decor/fern_rock.png'],

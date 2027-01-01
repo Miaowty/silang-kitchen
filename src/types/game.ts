@@ -315,6 +315,7 @@ export type TileKind =
   | 'grass'
   | 'grass_flower'
   | 'dirt'
+  | 'soil_bed'
   | 'water'
   | 'stone'
   | 'wood'

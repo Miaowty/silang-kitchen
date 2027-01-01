@@ -479,4 +479,41 @@ describe('Silang Kitchen — GameStateManager & World Integrity', () => {
     expect(ZONES.plaza.portals.some((p) => p.toZone === 'barrio')).toBe(true);
     expect(ZONES.barrio.portals.some((p) => p.toZone === 'plaza')).toBe(true);
   });
+
+  it('uses flat tilemaps + 100% sprites on all 5 outdoor zones with zero flora/trees overlapping roads', () => {
+    const insideRect = (x: number, y: number, r: { x: number; y: number; w: number; h: number }) =>
+      x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+
+    for (const zoneId of ZONE_ORDER) {
+      const z = ZONES[zoneId];
+      expect(z.mapKey, `${zoneId} should render on flat tilemap, not full-map image`).toBeUndefined();
+      expect(z.paths.length, `${zoneId} should define flat terrain paths`).toBeGreaterThan(0);
+
+      const roadRects = z.paths.filter((p) => p.tile === 'dirt' || p.tile === 'stone');
+      for (const prop of z.props) {
+        if (!prop.spriteKey.startsWith('flora_') && !prop.spriteKey.startsWith('nature_tree_')) continue;
+        if (prop.spriteKey === 'flora_bamboo_lantern') continue;
+        for (const r of roadRects) {
+          expect(
+            insideRect(prop.tx, prop.ty, r),
+            `${zoneId} prop ${prop.spriteKey} at (${prop.tx},${prop.ty}) overlaps road`
+          ).toBe(false);
+        }
+      }
+      for (const sp of [...z.forageSpawns, ...z.scavengeSpawns]) {
+        for (const r of roadRects) {
+          expect(
+            insideRect(sp.tx, sp.ty, r),
+            `${zoneId} spawn ${sp.id} (${sp.kind}) at (${sp.tx},${sp.ty}) overlaps road`
+          ).toBe(false);
+        }
+      }
+    }
+
+    // Verify core buildings are standalone sprites on Farm & Plaza
+    expect(ZONES.farm.landmarks.some((l) => l.spriteKey === 'building_eatery')).toBe(true);
+    expect(ZONES.plaza.landmarks.some((l) => l.spriteKey === 'building_market')).toBe(true);
+    expect(ZONES.plaza.landmarks.some((l) => l.spriteKey === 'building_blacksmith')).toBe(true);
+    expect(ZONES.plaza.props.some((p) => p.spriteKey === 'decor_fountain')).toBe(true);
+  });
 });

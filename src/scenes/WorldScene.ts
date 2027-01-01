@@ -183,6 +183,8 @@ export class WorldScene extends Phaser.Scene {
   private waterTiles: Array<{ img: Phaser.GameObjects.Image; frame: number }> = [];
   private waterAnimTimer = 0;
   private waterFrame = 0;
+  private animatedWorldSprites: Array<{ img: Phaser.GameObjects.Image; prefix: string; frames: number; fps: number }> = [];
+  private chimneyEmitters: Array<{ x: number; y: number; depth: number; timer: number }> = [];
 
   private buildModeActive = false;
   private buildCursorTx = 31;
@@ -258,6 +260,8 @@ export class WorldScene extends Phaser.Scene {
     this.nodes = [];
     this.rainGroup = [];
     this.waterTiles = [];
+    this.animatedWorldSprites = [];
+    this.chimneyEmitters = [];
     this.animTime = 0;
     this.actionPunchTimer = 0;
     this.stepDustTimer = 0;
@@ -275,7 +279,7 @@ export class WorldScene extends Phaser.Scene {
     this.cameras.main.setZoom(2);
     this.cameras.main.fadeIn(180, 32, 18, 10);
 
-    // 1. Render Base & Path Tiles (or unified painted Gemini map)
+    // 1. Render Base & Path Tiles (flat crisp 16-bit tilemap)
     this.buildTerrain();
 
     // 2. Render Farm Crop Plots
@@ -294,12 +298,13 @@ export class WorldScene extends Phaser.Scene {
       this.buildPlacedBuildings();
     }
 
-    // 4. Render Props (houses, trees, flowers, lanterns & benches with grounded contact shadows)
+    // 4. Render Props (houses, trees, flowers, stones, fountain, lamps & benches with grounded shadows)
     for (const p of this.zoneDef.props) {
       const x = p.tx * 16 + 8;
       const y = p.ty * 16 + 16;
       const isHouse = p.spriteKey.startsWith('house_');
       const isFlatGrass = p.spriteKey.startsWith('flora_grass');
+      const isDock = p.spriteKey === 'decor_dock';
       if (isHouse) {
         this.add
           .image(x, y - 2, 'fx_shadow')
@@ -307,20 +312,38 @@ export class WorldScene extends Phaser.Scene {
           .setAlpha(0.55)
           .setDepth(Math.max(1, y - 2));
       } else if (
-        (p.solid && p.spriteKey !== 'decor_fiesta_arch') ||
-        (p.spriteKey.startsWith('flora_') && !isFlatGrass)
+        !isDock &&
+        p.spriteKey !== 'decor_fiesta_arch' &&
+        (p.solid ||
+          p.spriteKey === 'decor_bench' ||
+          p.spriteKey === 'decor_lamp' ||
+          p.spriteKey === 'decor_fountain' ||
+          p.spriteKey === 'decor_scarecrow' ||
+          p.spriteKey === 'decor_banga' ||
+          p.spriteKey === 'decor_marigold' ||
+          p.spriteKey === 'decor_barrels' ||
+          p.spriteKey === 'decor_sign' ||
+          p.spriteKey === 'decor_fern_rock' ||
+          (p.spriteKey.startsWith('flora_') && !isFlatGrass))
       ) {
         const shW =
-          p.spriteKey === 'flora_bamboo_lantern'
+          p.spriteKey === 'flora_bamboo_lantern' || p.spriteKey === 'decor_lamp'
             ? 14
             : p.spriteKey === 'flora_mango_tree'
               ? 36
-              : Math.min(Math.round(p.w * 0.78), 38);
-        const shH = p.spriteKey === 'flora_mango_tree' ? 10 : p.spriteKey === 'flora_bamboo_lantern' ? 6 : 8;
+              : p.spriteKey === 'decor_fountain'
+                ? Math.round(p.w * 0.88)
+                : Math.min(Math.round(p.w * 0.78), 38);
+        const shH =
+          p.spriteKey === 'flora_mango_tree' || p.spriteKey === 'decor_fountain'
+            ? 10
+            : p.spriteKey === 'flora_bamboo_lantern' || p.spriteKey === 'decor_lamp'
+              ? 6
+              : 8;
         this.add
           .image(x, y - 1, 'fx_shadow')
           .setDisplaySize(shW, shH)
-          .setAlpha(0.62)
+          .setAlpha(0.6)
           .setDepth(Math.max(1, y - 2));
       }
       const img = this.add.image(x, y, p.spriteKey).setOrigin(0.5, 1);
@@ -332,6 +355,7 @@ export class WorldScene extends Phaser.Scene {
         p.spriteKey === 'nature_bamboo' ||
         p.spriteKey === 'decor_reeds' ||
         p.spriteKey === 'decor_hibiscus' ||
+        p.spriteKey === 'decor_fiesta_arch' ||
         p.spriteKey.startsWith('flora_grass') ||
         p.spriteKey === 'flora_fern' ||
         p.spriteKey === 'flora_mango_tree' ||
@@ -347,17 +371,31 @@ export class WorldScene extends Phaser.Scene {
           amp:
             p.spriteKey === 'decor_reeds' || p.spriteKey.startsWith('flora_grass')
               ? 0.048
-              : p.spriteKey === 'flora_mango_tree'
-                ? 0.018
-                : 0.026,
+              : p.spriteKey === 'decor_fiesta_arch'
+                ? 0.012
+                : p.spriteKey === 'flora_mango_tree'
+                  ? 0.018
+                  : 0.026,
         });
       }
       if (p.spriteKey === 'flora_bamboo_lantern') {
         const halo = this.add.circle(x + 3, y - p.h * 0.62, 18, 0xffca54, 0.14).setDepth(y + 12);
         this.glowHalos.push(halo);
+      } else if (p.spriteKey === 'decor_lamp') {
+        const halo = this.add.circle(x, y - p.h * 0.78, 24, 0xffcf60, 0.16).setDepth(y + 20);
+        this.glowHalos.push(halo);
+      } else if (p.spriteKey === 'decor_fountain') {
+        this.animatedWorldSprites.push({
+          img,
+          prefix: 'decor_fountain_',
+          frames: 4,
+          fps: 5.5,
+        });
       }
       if (p.solid) {
-        this.solidRects.push(new Phaser.Geom.Rectangle(x - 10, y - 14, 20, 14));
+        const halfW = p.spriteKey === 'decor_fountain' ? Math.round(p.w * 0.42) : 10;
+        const hitH = p.spriteKey === 'decor_fountain' ? 22 : 14;
+        this.solidRects.push(new Phaser.Geom.Rectangle(x - halfW, y - hitH, halfW * 2, hitH));
       }
     }
 
@@ -636,6 +674,7 @@ export class WorldScene extends Phaser.Scene {
 
         let sheetKey = grassSheet;
         if (kind === 'dirt') sheetKey = 'tiles_dirt';
+        else if (kind === 'soil_bed') sheetKey = 'tiles_soil_bed';
         else if (kind === 'stone') sheetKey = 'tiles_stone';
         else if (kind === 'sand') sheetKey = 'tiles_sand';
         else if (kind === 'water') sheetKey = 'tiles_water_0';
@@ -648,8 +687,26 @@ export class WorldScene extends Phaser.Scene {
           }
         }
 
-        // Organic grass overhangs onto dirt/stone/sand paths
-        if (kind === 'dirt' || kind === 'stone' || kind === 'sand') {
+        // Crisp sandstone curb edges where cobblestone plaza meets grass or dirt
+        if (kind === 'stone') {
+          const isStone = (gx: number, gy: number) =>
+            gx >= 0 && gy >= 0 && gx < cols && gy < rows && grid[gy][gx] === 'stone';
+          if (y > 0 && !isStone(x, y - 1)) {
+            this.add.image(px, py, 'edge_stone_n').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.85);
+          }
+          if (y < rows - 1 && !isStone(x, y + 1)) {
+            this.add.image(px, py, 'edge_stone_s').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.85);
+          }
+          if (x > 0 && !isStone(x - 1, y)) {
+            this.add.image(px, py, 'edge_stone_w').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.85);
+          }
+          if (x < cols - 1 && !isStone(x + 1, y)) {
+            this.add.image(px, py, 'edge_stone_e').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.85);
+          }
+        }
+
+        // Crisp scalloped grass overhangs onto dirt, sand, and soil_bed paths
+        if (kind === 'dirt' || kind === 'sand' || kind === 'soil_bed') {
           if (isGrass(x, y - 1)) {
             this.add.image(px, py, 'edge_grass_n').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.8);
           }
@@ -877,14 +934,54 @@ export class WorldScene extends Phaser.Scene {
             benchRouteFrom,
           });
         } else {
-          const sprite = this.add.image(x, y, lm.spriteKey).setOrigin(0.5, 0.85).setDisplaySize(dw, dh);
+          const isBuilding = lm.spriteKey.startsWith('building_');
+          const sprite = this.add
+            .image(x, y, lm.spriteKey)
+            .setOrigin(0.5, isBuilding ? 1 : 0.88)
+            .setDisplaySize(dw, dh);
           sprite.setDepth(y);
+
+          if (lm.spriteKey === 'building_blacksmith') {
+            // Live 4-frame flickering forge fire inside the brick hearth arch
+            const fireX = x + dw * 0.19;
+            const fireY = y - dh * 0.25;
+            const fireImg = this.add
+              .image(fireX, fireY, 'fx_fire_0')
+              .setOrigin(0.5, 1)
+              .setDisplaySize(18, 18)
+              .setDepth(y + 2);
+            this.animatedWorldSprites.push({
+              img: fireImg,
+              prefix: 'fx_fire_',
+              frames: 4,
+              fps: 9.5,
+            });
+            this.glowHalos.push(this.add.circle(fireX, fireY - 6, 30, 0xff7a2f, 0.18).setDepth(y + 18));
+            this.chimneyEmitters.push({
+              x: x + dw * 0.21,
+              y: y - dh * 0.94,
+              depth: y + 30,
+              timer: 0.4,
+            });
+          } else if (lm.spriteKey === 'building_eatery') {
+            // Warm glowing Karinderya serving-window lanterns & cozy cooking chimney smoke
+            this.glowHalos.push(
+              this.add.circle(x - dw * 0.26, y - dh * 0.34, 18, 0xffcc5c, 0.14).setDepth(y + 14),
+              this.add.circle(x - dw * 0.12, y - dh * 0.34, 18, 0xffcc5c, 0.14).setDepth(y + 14)
+            );
+            this.chimneyEmitters.push({
+              x: x + dw * 0.3,
+              y: y - dh * 0.94,
+              depth: y + 30,
+              timer: 0.6,
+            });
+          }
         }
       }
 
       if (lm.solid) {
-        const bw = Math.min(dw * 0.72, 76);
-        const bh = Math.min(dh * 0.36, 30);
+        const bw = lm.spriteKey.startsWith('building_') ? Math.round(dw * 0.86) : Math.min(dw * 0.72, 76);
+        const bh = lm.spriteKey.startsWith('building_') ? Math.round(dh * 0.44) : Math.min(dh * 0.36, 30);
         this.solidRects.push(new Phaser.Geom.Rectangle(x - bw / 2, y - bh, bw, bh));
       }
     }
@@ -1518,9 +1615,10 @@ export class WorldScene extends Phaser.Scene {
       const dw = isKabute ? 24 : sp.kind === 'river_clam' ? 18 : 20;
       const dh = isKabute ? 20 : dw;
       const shW = isKabute ? 18 : sp.kind === 'river_clam' ? 14 : 15;
+      const isClam = sp.kind === 'river_clam';
       const shadow = this.add.image(x, y + 1, 'fx_shadow').setDisplaySize(shW, 6).setDepth(y - 1);
       const sprite = this.add
-        .image(x, y, tex)
+        .image(x, isClam ? y + 4 : y, tex)
         .setOrigin(0.5, 0.88)
         .setDisplaySize(dw, dh)
         .setDepth(y);
@@ -1709,15 +1807,51 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // Plaza fountain droplets & blacksmith forge chimney sparks
+    // Animated world overlays (Blacksmith forge flames & Plaza fountain water cascade)
+    for (const aw of this.animatedWorldSprites) {
+      const f = Math.floor(this.animTime * aw.fps) % aw.frames;
+      aw.img.setTexture(`${aw.prefix}${f}`);
+    }
+
+    // Subtle organic lantern & forge glow flicker
+    for (let i = 0; i < this.glowHalos.length; i++) {
+      const h = this.glowHalos[i];
+      h.setScale(0.94 + Math.sin(this.animTime * 4.2 + i * 1.7) * 0.08);
+    }
+
+    // Cozy drifting pixel chimney smoke puffs (Eatery & Blacksmith)
+    for (const em of this.chimneyEmitters) {
+      em.timer -= dt;
+      if (em.timer <= 0) {
+        em.timer = 0.85 + Math.random() * 0.45;
+        const puff = this.add
+          .image(em.x + Phaser.Math.Between(-2, 2), em.y, Math.random() < 0.5 ? 'fx_smoke_0' : 'fx_smoke_1')
+          .setDisplaySize(8, 7)
+          .setAlpha(0.75)
+          .setDepth(em.depth);
+        this.tweens.add({
+          targets: puff,
+          x: puff.x + Phaser.Math.Between(6, 14),
+          y: puff.y - Phaser.Math.Between(22, 34),
+          displayWidth: 14,
+          displayHeight: 12,
+          alpha: 0,
+          duration: 1850,
+          ease: 'Sine.Out',
+          onComplete: () => puff.destroy(),
+        });
+      }
+    }
+
+    // Plaza fountain droplets & blacksmith forge ember sparks
     this.ambientFxTimer -= dt;
     if (this.ambientFxTimer <= 0) {
       if (this.zoneDef.id === 'plaza') {
         this.ambientFxTimer = 0.28;
         // Central fountain sparkle splash
         const fx = 24 * 16 + Phaser.Math.Between(-14, 14);
-        const fy = 16.5 * 16 + Phaser.Math.Between(-6, 6);
-        const drop = this.add.rectangle(fx, fy, 2, 2, 0xd8f6ff, 0.85).setDepth(fy + 20);
+        const fy = 17.2 * 16 + Phaser.Math.Between(-5, 5);
+        const drop = this.add.rectangle(fx, fy, 2, 2, 0xd8f6ff, 0.88).setDepth(fy + 20);
         this.tweens.add({
           targets: drop,
           y: fy - Phaser.Math.Between(5, 11),
@@ -1726,9 +1860,9 @@ export class WorldScene extends Phaser.Scene {
           onComplete: () => drop.destroy(),
         });
         // Blacksmith forge hearth ember spark
-        const bx = 39 * 16 + Phaser.Math.Between(-4, 4);
-        const by = 8.6 * 16;
-        const ember = this.add.rectangle(bx, by, 2, 2, Math.random() < 0.5 ? 0xffbe55 : 0xff732b, 0.9).setDepth(by + 60);
+        const bx = 39.2 * 16 + Phaser.Math.Between(-4, 4);
+        const by = 10.2 * 16;
+        const ember = this.add.rectangle(bx, by, 2, 2, Math.random() < 0.5 ? 0xffbe55 : 0xff732b, 0.92).setDepth(by + 60);
         this.tweens.add({
           targets: ember,
           y: by - Phaser.Math.Between(12, 22),
