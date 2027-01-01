@@ -294,14 +294,33 @@ export class WorldScene extends Phaser.Scene {
       this.buildPlacedBuildings();
     }
 
-    // 4. Render Props (palms, tamarind, bamboo, and Gemini decor vignettes)
+    // 4. Render Props (houses, trees, flowers, lanterns & benches with grounded contact shadows)
     for (const p of this.zoneDef.props) {
       const x = p.tx * 16 + 8;
       const y = p.ty * 16 + 16;
-      if (p.solid && p.spriteKey !== 'decor_fiesta_arch') {
+      const isHouse = p.spriteKey.startsWith('house_');
+      const isFlatGrass = p.spriteKey.startsWith('flora_grass');
+      if (isHouse) {
+        this.add
+          .image(x, y - 2, 'fx_shadow')
+          .setDisplaySize(Math.round(p.w * 0.9), 11)
+          .setAlpha(0.55)
+          .setDepth(Math.max(1, y - 2));
+      } else if (
+        (p.solid && p.spriteKey !== 'decor_fiesta_arch') ||
+        (p.spriteKey.startsWith('flora_') && !isFlatGrass)
+      ) {
+        const shW =
+          p.spriteKey === 'flora_bamboo_lantern'
+            ? 14
+            : p.spriteKey === 'flora_mango_tree'
+              ? 36
+              : Math.min(Math.round(p.w * 0.78), 38);
+        const shH = p.spriteKey === 'flora_mango_tree' ? 10 : p.spriteKey === 'flora_bamboo_lantern' ? 6 : 8;
         this.add
           .image(x, y - 1, 'fx_shadow')
-          .setDisplaySize(Math.min(p.w * 0.8, 38), 10)
+          .setDisplaySize(shW, shH)
+          .setAlpha(0.62)
           .setDepth(Math.max(1, y - 2));
       }
       const img = this.add.image(x, y, p.spriteKey).setOrigin(0.5, 1);

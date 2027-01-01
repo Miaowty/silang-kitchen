@@ -113,18 +113,16 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       },
     ],
     props: [
-      // Crisp pixel-art trees, flowers & swaying grass tufts layered over Farmyard edges
-      { tx: 4, ty: 18, spriteKey: 'flora_hibiscus', solid: false, w: 26, h: 24 },
-      { tx: 22, ty: 16, spriteKey: 'flora_bougainvillea', solid: false, w: 28, h: 25 },
-      { tx: 22, ty: 27, spriteKey: 'flora_daisy_marigold', solid: false, w: 26, h: 19 },
+      // Pixel-matched swaying trees, flowers & grass tufts tucked cleanly on lush Farmyard lawns
+      { tx: 4, ty: 18, spriteKey: 'flora_hibiscus', solid: false, w: 28, h: 26 },
+      { tx: 22, ty: 27, spriteKey: 'flora_daisy_marigold', solid: false, w: 30, h: 21 },
       { tx: 5, ty: 28, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
-      { tx: 13, ty: 28, spriteKey: 'flora_grass_emerald', solid: false, w: 22, h: 17 },
-      { tx: 20, ty: 28, spriteKey: 'flora_fern', solid: false, w: 24, h: 19 },
-      { tx: 28, ty: 19, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
+      { tx: 13, ty: 28, spriteKey: 'flora_grass_emerald', solid: false, w: 24, h: 18 },
+      { tx: 20, ty: 28, spriteKey: 'flora_fern', solid: false, w: 26, h: 21 },
+      { tx: 37, ty: 11, spriteKey: 'flora_bougainvillea', solid: false, w: 30, h: 26 },
       { tx: 43, ty: 17, spriteKey: 'flora_bamboo_lantern', solid: false, w: 20, h: 36 },
-      { tx: 43, ty: 23, spriteKey: 'flora_sampaguita', solid: false, w: 26, h: 22 },
-      { tx: 21, ty: 13, spriteKey: 'flora_flower_bed', solid: false, w: 32, h: 18 },
-      { tx: 4, ty: 25, spriteKey: 'flora_mango_tree', solid: false, w: 54, h: 64 },
+      { tx: 43, ty: 23, spriteKey: 'flora_sampaguita', solid: false, w: 28, h: 24 },
+      { tx: 4, ty: 25, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
     ],
     forageSpawns: [
       { id: 'farm_ban_1', tx: 30, ty: 12, kind: 'saba_banana' },
@@ -298,18 +296,18 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       },
     ],
     props: [
-      // Crisp flowering bushes, grass tufts & barrio-gateway lanterns around Plaza edges
-      { tx: 4, ty: 14, spriteKey: 'flora_bougainvillea', solid: false, w: 28, h: 24 },
-      { tx: 4, ty: 22, spriteKey: 'flora_hibiscus', solid: false, w: 26, h: 24 },
+      // Pixel-matched flowering bushes, grass tufts & barrio-gateway lanterns around Plaza edges
+      { tx: 4, ty: 14, spriteKey: 'flora_bougainvillea', solid: false, w: 30, h: 26 },
+      { tx: 4, ty: 22, spriteKey: 'flora_hibiscus', solid: false, w: 28, h: 26 },
       { tx: 10, ty: 27, spriteKey: 'flora_flower_bed', solid: false, w: 34, h: 19 },
-      { tx: 37, ty: 27, spriteKey: 'flora_daisy_marigold', solid: false, w: 28, h: 20 },
+      { tx: 37, ty: 27, spriteKey: 'flora_daisy_marigold', solid: false, w: 30, h: 21 },
       { tx: 42, ty: 14, spriteKey: 'flora_bamboo_lantern', solid: false, w: 20, h: 36 },
       { tx: 42, ty: 21, spriteKey: 'flora_bamboo_lantern', solid: false, w: 20, h: 36 },
-      { tx: 41, ty: 24, spriteKey: 'flora_sampaguita', solid: false, w: 26, h: 23 },
-      { tx: 6, ty: 26, spriteKey: 'flora_mango_tree', solid: false, w: 54, h: 64 },
-      { tx: 42, ty: 27, spriteKey: 'flora_mango_tree', solid: false, w: 54, h: 64 },
-      { tx: 13, ty: 22, spriteKey: 'flora_grass_wildflower', solid: false, w: 22, h: 17 },
-      { tx: 35, ty: 22, spriteKey: 'flora_grass_emerald', solid: false, w: 22, h: 17 },
+      { tx: 41, ty: 24, spriteKey: 'flora_sampaguita', solid: false, w: 28, h: 24 },
+      { tx: 6, ty: 26, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 42, ty: 27, spriteKey: 'flora_mango_tree', solid: false, w: 58, h: 68 },
+      { tx: 13, ty: 22, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
+      { tx: 35, ty: 22, spriteKey: 'flora_grass_emerald', solid: false, w: 24, h: 18 },
     ],
     forageSpawns: [],
     scavengeSpawns: [],
@@ -333,11 +331,11 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       { x: 45, y: 0, w: 3, h: 32 },
       { x: 0, y: 0, w: 2, h: 13 },
       { x: 0, y: 19, w: 2, h: 13 },
-      // 4 Orthographic Residential House bases (players walk behind overhanging roofs!)
-      { x: 9, y: 6, w: 9, h: 4 },
-      { x: 31, y: 6, w: 9, h: 4 },
-      { x: 9, y: 22, w: 9, h: 4 },
-      { x: 31, y: 22, w: 9, h: 4 },
+      // 4 Orthographic Residential House bases (flush to front stairs; walk behind overhanging roofs!)
+      { x: 9, y: 6, w: 9, h: 5 },
+      { x: 31, y: 6, w: 9, h: 5 },
+      { x: 9, y: 22, w: 9, h: 5 },
+      { x: 31, y: 22, w: 9, h: 5 },
       // 2 Wooden Barrio Courtyard Benches (interactive seats)
       { x: 20, y: 12, w: 3, h: 1 },
       { x: 26, y: 12, w: 3, h: 1 },
@@ -417,9 +415,9 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       { tx: 35, ty: 10, spriteKey: 'house_mint', solid: false, w: 152, h: 126 },
       { tx: 13, ty: 26, spriteKey: 'house_sarisari', solid: false, w: 152, h: 118 },
       { tx: 35, ty: 26, spriteKey: 'house_bungalow', solid: false, w: 152, h: 118 },
-      // 2 Wooden Courtyard Benches
-      { tx: 21, ty: 12, spriteKey: 'decor_bench', solid: false, w: 46, h: 24 },
-      { tx: 27, ty: 12, spriteKey: 'decor_bench', solid: false, w: 46, h: 24 },
+      // 2 Wooden Courtyard Benches (depthOffset puts bench backrest behind seated characters)
+      { tx: 21, ty: 12, spriteKey: 'decor_bench', solid: false, w: 46, h: 24, depthOffset: -14 },
+      { tx: 27, ty: 12, spriteKey: 'decor_bench', solid: false, w: 46, h: 24, depthOffset: -14 },
       // Crisp Swaying Trees, Flowers, Grass Tufts & Lanterns across all 4 yards & lanes
       { tx: 7, ty: 8, spriteKey: 'flora_mango_tree', solid: true, w: 58, h: 68 },
       { tx: 42, ty: 8, spriteKey: 'flora_mango_tree', solid: true, w: 58, h: 68 },
@@ -439,7 +437,7 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       { tx: 31, ty: 20, spriteKey: 'flora_bamboo_lantern', solid: false, w: 20, h: 36 },
       { tx: 6, ty: 13, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
       { tx: 6, ty: 20, spriteKey: 'flora_grass_emerald', solid: false, w: 24, h: 18 },
-      { tx: 24, ty: 8, spriteKey: 'flora_fern', solid: false, w: 24, h: 19 },
+      { tx: 24, ty: 8, spriteKey: 'flora_fern', solid: false, w: 26, h: 21 },
       { tx: 24, ty: 26, spriteKey: 'flora_grass_wildflower', solid: false, w: 24, h: 18 },
       { tx: 42, ty: 16, spriteKey: 'flora_hibiscus', solid: false, w: 28, h: 26 },
       { tx: 42, ty: 19, spriteKey: 'flora_grass_emerald', solid: false, w: 24, h: 18 },
