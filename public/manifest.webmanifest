@@ -1,0 +1,22 @@
+{
+  "name": "Silang Kitchen",
+  "short_name": "SilangKitchen",
+  "description": "Cozy top-down pixel-art Filipino chef RPG with farming, livestock, hunting, blacksmithing, and cooking minigames.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#2c1b12",
+  "theme_color": "#c25934",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

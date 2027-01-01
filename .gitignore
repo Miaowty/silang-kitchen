@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.asset_backup_v9/
+.DS_Store
+*.log

@@ -1,0 +1,3072 @@
+import Phaser from 'phaser';
+import { FARM_BUILDINGS } from '../data/buildings';
+import { ITEMS } from '../data/items';
+import { getWeaponDamage } from '../data/upgrades';
+import { ZONES } from '../data/zones';
+import {
+  applyCharacterSeatedPose,
+  applyCharacterWalkPose,
+  type FacingDir,
+  type SeatFacing,
+} from '../game/CharacterAnim';
+import { getActiveChefSheetKey } from '../game/ChefCustomization';
+import { GameBus } from '../game/GameBus';
+import type { CropPlotState, ItemId, LivestockAnimal, ZoneDef, ZoneId } from '../types/game';
+
+interface EnemyEntity {
+  id: string;
+  species: 'wild_boar' | 'jungle_fowl' | 'river_crab';
+  sprite: Phaser.GameObjects.Image;
+  shadow: Phaser.GameObjects.Image;
+  hpBar: Phaser.GameObjects.Rectangle;
+  baseSize: number;
+  phase: number;
+  hp: number;
+  maxHp: number;
+  homeX: number;
+  homeY: number;
+  vx: number;
+  vy: number;
+  state: 'patrol' | 'alert' | 'telegraph' | 'charge' | 'cooldown';
+  stateTimer: number;
+  hitFlash: number;
+  targetX: number;
+  targetY: number;
+  telegraphLine?: Phaser.GameObjects.Rectangle;
+}
+
+interface AnimalEntity {
+  data: LivestockAnimal;
+  sprite: Phaser.GameObjects.Image;
+  shadow: Phaser.GameObjects.Image;
+  badgeIcon: Phaser.GameObjects.Image;
+  baseSize: number;
+  phase: number;
+  peckTimer: number;
+  peckAnim: number;
+  moveTimer: number;
+  dirX: number;
+  dirY: number;
+}
+
+interface PortalLabelEntry {
+  text: Phaser.GameObjects.Text;
+  x: number;
+  y: number;
+}
+
+interface AmbientCritter {
+  img: Phaser.GameObjects.Image;
+  homeX: number;
+  homeY: number;
+  radiusX: number;
+  radiusY: number;
+  speed: number;
+  phase: number;
+  flapSpeed: number;
+  isDragonfly: boolean;
+}
+
+interface AmbientMote {
+  obj: Phaser.GameObjects.GameObject & { x: number; y: number; setAlpha: (a: number) => unknown };
+  baseX: number;
+  baseY: number;
+  vx: number;
+  vy: number;
+  phase: number;
+  kind: 'pollen' | 'firefly' | 'leaf' | 'glint';
+}
+
+interface WorldSeat {
+  index: number;
+  x: number;
+  y: number;
+  standY: number;
+  facing: SeatFacing;
+  label: string;
+}
+
+interface AnimatedNpc {
+  landmarkId: string;
+  sheetKey: string;
+  sprite: Phaser.GameObjects.Image;
+  shadow: Phaser.GameObjects.Image;
+  talkBubble: Phaser.GameObjects.Image;
+  talkTimer: number;
+  baseX: number;
+  baseY: number;
+  baseW: number;
+  baseH: number;
+  phase: number;
+  facing: FacingDir;
+  walkTimer: number;
+  stepDustTimer: number;
+  greetCooldown: number;
+  hopAnim: number;
+  state: 'idle' | 'walking' | 'to_seat' | 'seated' | 'from_seat';
+  stateTimer: number;
+  targetX: number;
+  targetY: number;
+  waypoints: Array<{ x: number; y: number }>;
+  patrolBounds: { minX: number; maxX: number; minY: number; maxY: number };
+  benchSeatIndex?: number;
+  benchRouteTo?: Array<{ x: number; y: number }>;
+  benchRouteFrom?: Array<{ x: number; y: number }>;
+  activeSeatIndex?: number;
+}
+
+interface SwayingProp {
+  img: Phaser.GameObjects.Image;
+  phase: number;
+  amp: number;
+}
+
+interface NodeEntity {
+  id: string;
+  kind: 'forage' | 'scavenge' | 'tree' | 'banana_tree' | 'fruit_tree';
+  itemId: ItemId;
+  x: number;
+  y: number;
+  sprite: Phaser.GameObjects.Image;
+  shadow: Phaser.GameObjects.Image;
+  label: string;
+  hitCount: number;
+  maxHits: number;
+  depleted: boolean;
+  solidRect?: Phaser.Geom.Rectangle;
+}
+
+export class WorldScene extends Phaser.Scene {
+  private zoneDef!: ZoneDef;
+  private player!: Phaser.GameObjects.Image;
+  private playerShadow!: Phaser.GameObjects.Image;
+  private playerSheetKey = 'chef_sheet';
+  private interactPointer!: Phaser.GameObjects.Image;
+  private facing: FacingDir = { x: 0, y: 1 };
+  private walkAnimTimer = 0;
+  private animTime = 0;
+  private stepDustTimer = 0;
+  private actionPunchTimer = 0;
+  private dashGhostTimer = 0;
+  private dashTimer = 0;
+  private dashCooldown = 0;
+  private dashDir = { x: 0, y: 1 };
+  private attackCooldown = 0;
+  private invulnTimer = 0;
+  private ambientFxTimer = 0;
+  private cropTwinkleTimer = 0;
+  private rainRippleTimer = 0;
+
+  private solidRects: Phaser.Geom.Rectangle[] = [];
+  private buildingSolids: Phaser.Geom.Rectangle[] = [];
+  private placedBuildingObjs: Phaser.GameObjects.GameObject[] = [];
+  private glowHalos: Phaser.GameObjects.Arc[] = [];
+  private portalLabels: PortalLabelEntry[] = [];
+  private ambientCritters: AmbientCritter[] = [];
+  private ambientMotes: AmbientMote[] = [];
+  private lastBuildingCount = -1;
+  private plotSprites = new Map<string, { soil: Phaser.GameObjects.Image; foliage: Phaser.GameObjects.Image; crop: Phaser.GameObjects.Image }>();
+  private animalEntities: AnimalEntity[] = [];
+  private animatedNpcs: AnimatedNpc[] = [];
+  private worldSeats: WorldSeat[] = [];
+  private seatOccupiedBy = new Map<number, 'player' | string>();
+  private playerSeatedSeat: WorldSeat | null = null;
+  private restRegenTimer = 0;
+  private swayingProps: SwayingProp[] = [];
+  private enemies: EnemyEntity[] = [];
+  private nodes: NodeEntity[] = [];
+  private tileCursor!: Phaser.GameObjects.Graphics;
+  private rainGroup: Phaser.GameObjects.Image[] = [];
+  private waterTiles: Array<{ img: Phaser.GameObjects.Image; frame: number }> = [];
+  private waterAnimTimer = 0;
+  private waterFrame = 0;
+
+  private buildModeActive = false;
+  private buildCursorTx = 31;
+  private buildCursorTy = 8;
+  private buildOverlayGfx?: Phaser.GameObjects.Graphics;
+  private buildGhostSprite?: Phaser.GameObjects.Image;
+  private buildPanX = 0;
+  private buildPanY = 0;
+  private escKey?: Phaser.Input.Keyboard.Key;
+
+  private keys!: {
+    W: Phaser.Input.Keyboard.Key;
+    A: Phaser.Input.Keyboard.Key;
+    S: Phaser.Input.Keyboard.Key;
+    D: Phaser.Input.Keyboard.Key;
+    UP: Phaser.Input.Keyboard.Key;
+    DOWN: Phaser.Input.Keyboard.Key;
+    LEFT: Phaser.Input.Keyboard.Key;
+    RIGHT: Phaser.Input.Keyboard.Key;
+    E: Phaser.Input.Keyboard.Key;
+    SPACE: Phaser.Input.Keyboard.Key;
+    SHIFT: Phaser.Input.Keyboard.Key;
+    Q: Phaser.Input.Keyboard.Key;
+    ONE: Phaser.Input.Keyboard.Key;
+    TWO: Phaser.Input.Keyboard.Key;
+    THREE: Phaser.Input.Keyboard.Key;
+    FOUR: Phaser.Input.Keyboard.Key;
+  };
+
+  private activePromptAction: (() => void) | null = null;
+  private transitionLock = false;
+  private unsubState?: () => void;
+  private pendingSpawn?: { tx: number; ty: number };
+
+  constructor() {
+    super('WorldScene');
+  }
+
+  init(data?: { zone?: ZoneId; spawnTx?: number; spawnTy?: number }): void {
+    const zId = data?.zone ?? GameBus.gsm.state.zone ?? 'farm';
+    GameBus.gsm.state.zone = zId;
+    this.zoneDef = ZONES[zId];
+    this.pendingSpawn =
+      data?.spawnTx !== undefined && data?.spawnTy !== undefined
+        ? { tx: data.spawnTx, ty: data.spawnTy }
+        : undefined;
+    this.transitionLock = false;
+  }
+
+  create(): void {
+    GameBus.activeSceneName = 'world';
+    GameBus.onServiceHud?.(null);
+    this.solidRects = [];
+    this.buildingSolids = [];
+    this.placedBuildingObjs = [];
+    this.glowHalos = [];
+    this.portalLabels = [];
+    this.ambientCritters = [];
+    this.ambientMotes = [];
+    this.lastBuildingCount = -1;
+    this.buildModeActive = false;
+    this.buildOverlayGfx = undefined;
+    this.buildGhostSprite = undefined;
+    this.plotSprites.clear();
+    this.animalEntities = [];
+    this.animatedNpcs = [];
+    this.worldSeats = [];
+    this.seatOccupiedBy.clear();
+    this.playerSeatedSeat = null;
+    this.restRegenTimer = 0;
+    this.swayingProps = [];
+    this.enemies = [];
+    this.nodes = [];
+    this.rainGroup = [];
+    this.waterTiles = [];
+    this.animTime = 0;
+    this.actionPunchTimer = 0;
+    this.stepDustTimer = 0;
+    this.dashGhostTimer = 0;
+    this.ambientFxTimer = 0.2;
+    this.cropTwinkleTimer = 0.4;
+    this.rainRippleTimer = 0.08;
+
+    const isWilds = this.zoneDef.id === 'forest' || this.zoneDef.id === 'river';
+    GameBus.audio.playBgm(isWilds ? 'wilds' : 'day');
+
+    const worldW = this.zoneDef.cols * this.zoneDef.tileSize;
+    const worldH = this.zoneDef.rows * this.zoneDef.tileSize;
+    this.cameras.main.setBounds(0, 0, worldW, worldH);
+    this.cameras.main.setZoom(2);
+    this.cameras.main.fadeIn(180, 32, 18, 10);
+
+    // 1. Render Base & Path Tiles (or unified painted Gemini map)
+    this.buildTerrain();
+
+    // 2. Render Farm Crop Plots
+    if (this.zoneDef.id === 'farm') {
+      this.buildFarmPlots();
+    }
+
+    // 3. Render Landmarks (buildings, well, notice board, NPCs)
+    this.buildLandmarks();
+
+    // 3a. Register Interactive Outdoor Benches
+    this.buildWorldSeats();
+
+    // 3b. Render Player-Built Farm Buildings (Stardew-style Buy & Build)
+    if (this.zoneDef.id === 'farm') {
+      this.buildPlacedBuildings();
+    }
+
+    // 4. Render Props (palms, tamarind, bamboo, and Gemini decor vignettes)
+    for (const p of this.zoneDef.props) {
+      const x = p.tx * 16 + 8;
+      const y = p.ty * 16 + 16;
+      if (p.solid && p.spriteKey !== 'decor_fiesta_arch') {
+        this.add
+          .image(x, y - 1, 'fx_shadow')
+          .setDisplaySize(Math.min(p.w * 0.8, 38), 10)
+          .setDepth(Math.max(1, y - 2));
+      }
+      const img = this.add.image(x, y, p.spriteKey).setOrigin(0.5, 1);
+      img.setDisplaySize(p.w, p.h);
+      img.setDepth(y + (p.depthOffset ?? 0));
+      if (
+        p.spriteKey === 'nature_palm' ||
+        p.spriteKey === 'decor_banana' ||
+        p.spriteKey === 'nature_bamboo' ||
+        p.spriteKey === 'decor_reeds' ||
+        p.spriteKey === 'decor_hibiscus'
+      ) {
+        this.swayingProps.push({
+          img,
+          phase: x * 0.04 + y * 0.02,
+          amp: p.spriteKey === 'decor_reeds' ? 0.04 : 0.022,
+        });
+      }
+      if (p.solid) {
+        this.solidRects.push(new Phaser.Geom.Rectangle(x - 10, y - 14, 20, 14));
+      }
+    }
+
+    // 5. Render quiet proximity-fading exit chevrons
+    this.buildPortalLabels();
+
+    // 6. Farm Livestock
+    if (this.zoneDef.id === 'farm') {
+      this.buildAnimals();
+    }
+
+    // 7. Forage & Scavenging Nodes
+    this.buildResourceNodes();
+
+    // 8. Wilds Enemies
+    this.buildEnemies();
+
+    // 9. Tile Highlight Cursor & diegetic active target pointer
+    this.tileCursor = this.add.graphics().setDepth(5);
+    this.interactPointer = this.add
+      .image(0, 0, 'fx_pointer')
+      .setDisplaySize(10, 10)
+      .setDepth(9700)
+      .setVisible(false);
+
+    // 10. Player Chef
+    this.playerSheetKey = getActiveChefSheetKey(this);
+    const sp = this.pendingSpawn ?? this.zoneDef.defaultSpawn;
+    const px = sp.tx * 16 + 8;
+    const py = sp.ty * 16 + 10;
+    this.playerShadow = this.add.image(px, py + 3, 'fx_shadow').setDisplaySize(24, 8).setDepth(py - 1);
+    this.player = this.add.image(px, py, this.playerSheetKey, 0).setOrigin(0.5, 0.85).setDisplaySize(44, 44);
+    this.player.setDepth(py);
+    this.cameras.main.startFollow(this.player, false, 0.14, 0.14);
+
+    // 11. Living-World Atmosphere & Day-Phase Lighting
+    this.buildAtmosphere(worldW, worldH);
+
+    // 11b. Weather Rain Overlay (sleek thin slanted water dashes)
+    if (GameBus.gsm.state.weather === 'rainy') {
+      for (let i = 0; i < 68; i++) {
+        const drop = this.add
+          .image(Phaser.Math.Between(0, worldW), Phaser.Math.Between(0, worldH), 'fx_rain_dash')
+          .setDisplaySize(4, 11)
+          .setAlpha(Phaser.Math.FloatBetween(0.38, 0.62))
+          .setDepth(10000);
+        this.rainGroup.push(drop);
+      }
+      this.add.rectangle(worldW / 2, worldH / 2, worldW, worldH, 0x204060, 0.1).setDepth(9999);
+    }
+
+    // 12. Input Setup
+    const kb = this.input.keyboard!;
+    this.escKey = kb.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    this.keys = {
+      W: kb.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+      A: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      S: kb.addKey(Phaser.Input.Keyboard.KeyCodes.S),
+      D: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+      UP: kb.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
+      DOWN: kb.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
+      LEFT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
+      RIGHT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
+      E: kb.addKey(Phaser.Input.Keyboard.KeyCodes.E),
+      SPACE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
+      SHIFT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
+      Q: kb.addKey(Phaser.Input.Keyboard.KeyCodes.Q),
+      ONE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.ONE),
+      TWO: kb.addKey(Phaser.Input.Keyboard.KeyCodes.TWO),
+      THREE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.THREE),
+      FOUR: kb.addKey(Phaser.Input.Keyboard.KeyCodes.FOUR),
+    };
+
+    // Blueprint hover preview (desktop mouse)
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (!this.buildModeActive || GameBus.modalOpen || !GameBus.pendingBuild) return;
+      const def = FARM_BUILDINGS[GameBus.pendingBuild.kind];
+      const nextTx = Phaser.Math.Clamp(
+        Math.floor(pointer.worldX / 16 - def.tileW / 2),
+        0,
+        this.zoneDef.cols - def.tileW
+      );
+      const nextTy = Phaser.Math.Clamp(
+        Math.floor(pointer.worldY / 16 - def.tileH / 2),
+        0,
+        this.zoneDef.rows - def.tileH
+      );
+      if (nextTx !== this.buildCursorTx || nextTy !== this.buildCursorTy) {
+        this.buildCursorTx = nextTx;
+        this.buildCursorTy = nextTy;
+        this.updateBuildPreview();
+      }
+    });
+
+    // Click on world to place blueprint OR use tool/weapon (only when not clicking UI modal)
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (GameBus.modalOpen || this.transitionLock) return;
+      if (this.buildModeActive && GameBus.pendingBuild) {
+        if (pointer.rightButtonDown()) {
+          this.cancelBuildPlacement();
+          return;
+        }
+        const def = FARM_BUILDINGS[GameBus.pendingBuild.kind];
+        this.buildCursorTx = Phaser.Math.Clamp(
+          Math.floor(pointer.worldX / 16 - def.tileW / 2),
+          0,
+          this.zoneDef.cols - def.tileW
+        );
+        this.buildCursorTy = Phaser.Math.Clamp(
+          Math.floor(pointer.worldY / 16 - def.tileH / 2),
+          0,
+          this.zoneDef.rows - def.tileH
+        );
+        this.updateBuildPreview();
+        if (!pointer.wasTouch) {
+          this.confirmBuildPlacement();
+        }
+        return;
+      }
+      if (pointer.rightButtonDown()) {
+        this.tryInteract();
+        return;
+      }
+      // Face toward click position
+      const dx = pointer.worldX - this.player.x;
+      const dy = pointer.worldY - this.player.y;
+      if (Math.hypot(dx, dy) > 8) {
+        this.facing = Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
+      }
+      this.useEquippedAction();
+    });
+
+    GameBus.onConfirmBuildRequested = () => this.confirmBuildPlacement();
+    GameBus.onCancelBuildRequested = () => this.cancelBuildPlacement();
+
+    // Re-sync Chef appearance, farm plots, placed buildings, and animal count whenever state updates
+    this.unsubState = GameBus.gsm.subscribe(() => {
+      const nextKey = getActiveChefSheetKey(this);
+      if (nextKey !== this.playerSheetKey) {
+        this.playerSheetKey = nextKey;
+        this.player.setTexture(this.playerSheetKey);
+      }
+      if (this.zoneDef.id === 'farm') {
+        this.syncFarmPlots();
+        if (this.lastBuildingCount !== GameBus.gsm.state.buildings.length) {
+          this.buildPlacedBuildings();
+          this.rebuildAnimals();
+        } else if (this.animalEntities.length !== GameBus.gsm.state.animals.length) {
+          this.rebuildAnimals();
+        }
+      }
+    });
+    this.events.once('shutdown', () => {
+      this.unsubState?.();
+      GameBus.onConfirmBuildRequested = undefined;
+      GameBus.onCancelBuildRequested = undefined;
+      if (this.buildModeActive) {
+        GameBus.onBuildModeChanged?.(null);
+      }
+    });
+
+    // Story intro trigger on first visit
+    const stage = GameBus.gsm.state.storyStage;
+    if (
+      stage <= 3 &&
+      !GameBus.gsm.state.seenStoryIntros.includes(stage) &&
+      this.zoneDef.id === 'farm'
+    ) {
+      GameBus.gsm.state.seenStoryIntros.push(stage);
+      GameBus.gsm.saveToStorage();
+      this.time.delayedCall(280, () => {
+        GameBus.onOpenModal?.('story_intro', stage);
+      });
+    }
+
+    if (GameBus.pendingBuild && this.zoneDef.id === 'farm') {
+      this.enterBuildMode();
+    }
+
+    GameBus.gsm.emit();
+  }
+
+  private buildTerrain(): void {
+    const { cols, rows, tileSize } = this.zoneDef;
+    const grid: string[][] = Array.from({ length: rows }, () =>
+      Array.from({ length: cols }, () => this.zoneDef.baseTile)
+    );
+
+    for (const p of this.zoneDef.paths) {
+      for (let y = p.y; y < Math.min(rows, p.y + p.h); y++) {
+        for (let x = p.x; x < Math.min(cols, p.x + p.w); x++) {
+          grid[y][x] = p.tile;
+        }
+      }
+    }
+
+    for (const s of this.zoneDef.solids) {
+      if (s.tile) {
+        for (let y = s.y; y < Math.min(rows, s.y + s.h); y++) {
+          for (let x = s.x; x < Math.min(cols, s.x + s.w); x++) {
+            grid[y][x] = s.tile;
+          }
+        }
+      }
+      this.solidRects.push(
+        new Phaser.Geom.Rectangle(s.x * tileSize, s.y * tileSize, s.w * tileSize, s.h * tileSize)
+      );
+    }
+
+    if (this.zoneDef.mapKey) {
+      const worldW = cols * tileSize;
+      const worldH = rows * tileSize;
+      this.add.image(0, 0, this.zoneDef.mapKey).setOrigin(0, 0).setDisplaySize(worldW, worldH).setDepth(0);
+
+      for (const ov of this.zoneDef.foregroundOverlays ?? []) {
+        this.add.image(ov.x, ov.y, ov.key).setOrigin(0, 0).setDisplaySize(ov.w, ov.h).setDepth(ov.depth);
+      }
+
+      if (this.zoneDef.id === 'plaza') {
+        const lampCoords = [
+          { x: 15 * 16 + 8, y: 12 * 16 + 10 },
+          { x: 32 * 16 + 8, y: 12 * 16 + 10 },
+          { x: 15 * 16 + 8, y: 23 * 16 + 10 },
+          { x: 32 * 16 + 8, y: 23 * 16 + 10 },
+        ];
+        for (const l of lampCoords) {
+          this.glowHalos.push(this.add.circle(l.x, l.y, 26, 0xffc857, 0.14).setDepth(l.y + 40));
+        }
+        // Warm Blacksmith forge hearth glow
+        this.glowHalos.push(this.add.circle(39 * 16, 9 * 16 + 8, 30, 0xff7a2f, 0.16).setDepth(9 * 16 + 40));
+      } else if (this.zoneDef.id === 'farm') {
+        // Warm Eatery front porch lantern halos
+        this.glowHalos.push(this.add.circle(13 * 16 + 8, 12 * 16 - 4, 22, 0xffc857, 0.12).setDepth(14 * 16));
+        this.glowHalos.push(this.add.circle(18 * 16 + 8, 12 * 16 - 4, 22, 0xffc857, 0.12).setDepth(14 * 16));
+      }
+      return;
+    }
+
+    const grassSheet = this.zoneDef.id === 'forest' ? 'tiles_grass_forest' : 'tiles_grass';
+    const isGrass = (gx: number, gy: number) => {
+      if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) return false;
+      const t = grid[gy][gx];
+      return t === 'grass' || t === 'grass_flower';
+    };
+    const isFence = (gx: number, gy: number) => {
+      if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) return false;
+      return grid[gy][gx] === 'fence';
+    };
+
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const frame = (y % 4) * 4 + (x % 4);
+        const kind = grid[y][x];
+        const px = x * tileSize;
+        const py = y * tileSize;
+
+        if (kind === 'fence') {
+          this.add.image(px, py, grassSheet, frame).setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0);
+          const vConn = isFence(x, y - 1) || isFence(x, y + 1);
+          const hConn = isFence(x - 1, y) || isFence(x + 1, y);
+          const useVert = vConn && !hConn;
+          this.add
+            .image(px, py, useVert ? 'fence_v' : 'fence_h')
+            .setOrigin(0, 0)
+            .setDisplaySize(16, 16)
+            .setDepth(py + 12);
+          continue;
+        }
+
+        let sheetKey = grassSheet;
+        if (kind === 'dirt') sheetKey = 'tiles_dirt';
+        else if (kind === 'stone') sheetKey = 'tiles_stone';
+        else if (kind === 'sand') sheetKey = 'tiles_sand';
+        else if (kind === 'water') sheetKey = 'tiles_water_0';
+
+        const tile = this.add.image(px, py, sheetKey, frame).setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0);
+        if (kind === 'water') {
+          this.waterTiles.push({ img: tile, frame });
+          if (y > 0 && grid[y - 1][x] === 'sand') {
+            this.add.image(px, py, 'edge_foam_n').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.9);
+          }
+        }
+
+        // Organic grass overhangs onto dirt/stone/sand paths
+        if (kind === 'dirt' || kind === 'stone' || kind === 'sand') {
+          if (isGrass(x, y - 1)) {
+            this.add.image(px, py, 'edge_grass_n').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.8);
+          }
+          if (isGrass(x, y + 1)) {
+            this.add.image(px, py, 'edge_grass_s').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.8);
+          }
+          if (isGrass(x - 1, y)) {
+            this.add.image(px, py, 'edge_grass_w').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.8);
+          }
+          if (isGrass(x + 1, y)) {
+            this.add.image(px, py, 'edge_grass_e').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(0.8);
+          }
+        }
+      }
+    }
+  }
+
+  private buildFarmPlots(): void {
+    for (const p of GameBus.gsm.state.plots) {
+      const x = p.tx * 16;
+      const y = p.ty * 16;
+      const soil = this.add.image(x, y, 'tile_tilled').setOrigin(0, 0).setDisplaySize(16, 16).setDepth(1);
+      const foliage = this.add.image(x + 8, y + 15, 'crop_sprout').setOrigin(0.5, 1).setDisplaySize(16, 14).setDepth(y + 6).setVisible(false);
+      const crop = this.add.image(x + 8, y + 14, 'crop_seed').setOrigin(0.5, 1).setDepth(y + 8).setVisible(false);
+      this.plotSprites.set(`${p.tx},${p.ty}`, { soil, foliage, crop });
+    }
+    this.syncFarmPlots();
+  }
+
+  private syncFarmPlots(): void {
+    for (const p of GameBus.gsm.state.plots) {
+      const pair = this.plotSprites.get(`${p.tx},${p.ty}`);
+      if (!pair) continue;
+      this.applyPlotVisual(p, pair);
+    }
+  }
+
+  private applyPlotVisual(
+    p: CropPlotState,
+    pair: { soil: Phaser.GameObjects.Image; foliage: Phaser.GameObjects.Image; crop: Phaser.GameObjects.Image }
+  ): void {
+    if (!p.tilled) {
+      pair.soil.setVisible(false);
+      pair.foliage.setVisible(false);
+      pair.crop.setVisible(false);
+      return;
+    }
+    pair.soil.setVisible(true).setTexture(p.watered ? 'tile_watered' : 'tile_tilled').setDisplaySize(16, 16).setAlpha(1);
+    if (!p.seedId || !p.cropId) {
+      pair.foliage.setVisible(false);
+      pair.crop.setVisible(false);
+      return;
+    }
+    pair.crop.setVisible(true);
+    pair.foliage.setVisible(false);
+    if (p.ready) {
+      const plantKey = `plant_${p.cropId}`;
+      const tex = this.textures.exists(plantKey) ? plantKey : `item_${p.cropId}`;
+      pair.crop.setTexture(tex);
+      pair.crop.setDisplaySize(this.textures.exists(plantKey) ? 22 : 16, this.textures.exists(plantKey) ? 22 : 16);
+      pair.crop.setPosition(p.tx * 16 + 8, p.ty * 16 + 16);
+    } else if (p.growthDays >= 2) {
+      const midKey = `plant_mid_${p.cropId}`;
+      const tex = this.textures.exists(midKey) ? midKey : 'crop_sprout';
+      pair.crop.setTexture(tex);
+      pair.crop.setDisplaySize(this.textures.exists(midKey) ? 20 : 16, this.textures.exists(midKey) ? 20 : 16);
+      pair.crop.setPosition(p.tx * 16 + 8, p.ty * 16 + 16);
+    } else if (p.growthDays >= 1) {
+      pair.crop.setTexture('crop_sprout');
+      pair.crop.setDisplaySize(16, 16);
+      pair.crop.setPosition(p.tx * 16 + 8, p.ty * 16 + 15);
+    } else {
+      pair.crop.setTexture('crop_seed');
+      pair.crop.setDisplaySize(14, 14);
+      pair.crop.setPosition(p.tx * 16 + 8, p.ty * 16 + 15);
+    }
+  }
+
+  private buildLandmarks(): void {
+    for (const lm of this.zoneDef.landmarks) {
+      const x = lm.tx * 16 + 8;
+      const y = lm.ty * 16 + 16;
+      const dw = lm.displayW ?? 64;
+      const dh = lm.displayH ?? 64;
+
+      if (lm.spriteKey) {
+        if (lm.solid) {
+          this.add
+            .image(x, y - 2, 'fx_shadow')
+            .setDisplaySize(dw * 0.9, Math.min(18, dh * 0.24))
+            .setDepth(Math.max(1, y - 4));
+        }
+
+        if (lm.spriteKey.startsWith('npc_')) {
+          const sheetKey = `${lm.spriteKey}_sheet`;
+          const shadow = this.add.image(x, y + 3, 'fx_shadow').setDisplaySize(24, 8).setDepth(y - 1);
+          const sprite = this.add
+            .image(x, y, sheetKey, 0)
+            .setOrigin(0.5, 0.85)
+            .setDisplaySize(dw, dh)
+            .setDepth(y);
+          const talkBubble = this.add
+            .image(x, y - dh * 0.96, 'fx_talk_0')
+            .setDisplaySize(18, 14)
+            .setOrigin(0.5, 1)
+            .setDepth(y + 60)
+            .setVisible(false);
+
+          let patrolBounds = { minX: x - 16, maxX: x + 16, minY: y - 4, maxY: y + 4 };
+          let benchSeatIndex: number | undefined;
+          let benchRouteTo: Array<{ x: number; y: number }> | undefined;
+          let benchRouteFrom: Array<{ x: number; y: number }> | undefined;
+          let initTimer = 2.5 + Math.random() * 2.0;
+
+          if (this.zoneDef.id === 'farm' && lm.id === 'npc_grandma') {
+            patrolBounds = { minX: 14.3 * 16, maxX: 17.6 * 16, minY: 15.2 * 16, maxY: 16.6 * 16 };
+            benchSeatIndex = 0;
+            benchRouteTo = [
+              { x: 14.5 * 16, y: 16.4 * 16 },
+              { x: 11.2 * 16, y: 16.4 * 16 },
+            ];
+            benchRouteFrom = [
+              { x: 11.2 * 16, y: 16.4 * 16 },
+              { x: 14.5 * 16, y: 16.4 * 16 },
+            ];
+            initTimer = 3.2;
+          } else if (this.zoneDef.id === 'river' && lm.id === 'npc_fisherman') {
+            patrolBounds = { minX: 21.0 * 16, maxX: 25.2 * 16, minY: 19.6 * 16, maxY: 22.8 * 16 };
+            initTimer = 2.6;
+          } else if (this.zoneDef.id === 'plaza') {
+            if (lm.id === 'npc_vendor') {
+              patrolBounds = { minX: 8.5 * 16, maxX: 11.5 * 16, minY: 12.8 * 16, maxY: 13.5 * 16 };
+              initTimer = 2.2;
+            } else if (lm.id === 'npc_blacksmith') {
+              patrolBounds = { minX: 35.0 * 16, maxX: 37.3 * 16, minY: 12.8 * 16, maxY: 13.5 * 16 };
+              initTimer = 2.8;
+            } else if (lm.id === 'npc_driver') {
+              patrolBounds = { minX: 12.0 * 16, maxX: 15.6 * 16, minY: 16.2 * 16, maxY: 20.6 * 16 };
+              initTimer = 2.4;
+            } else if (lm.id === 'npc_critic') {
+              patrolBounds = { minX: 16.8 * 16, maxX: 19.2 * 16, minY: 17.5 * 16, maxY: 22.8 * 16 };
+              benchSeatIndex = 0;
+              benchRouteTo = [
+                { x: 14.0 * 16, y: 22.8 * 16 },
+                { x: 14.0 * 16, y: 27.4 * 16 },
+                { x: 17.4 * 16, y: 27.4 * 16 },
+              ];
+              benchRouteFrom = [
+                { x: 17.4 * 16, y: 27.4 * 16 },
+                { x: 14.0 * 16, y: 27.4 * 16 },
+                { x: 14.0 * 16, y: 22.8 * 16 },
+              ];
+              initTimer = 4.5;
+            } else if (lm.id === 'npc_mayor') {
+              patrolBounds = { minX: 28.8 * 16, maxX: 31.2 * 16, minY: 17.5 * 16, maxY: 22.8 * 16 };
+              benchSeatIndex = 2;
+              benchRouteTo = [
+                { x: 33.8 * 16, y: 22.8 * 16 },
+                { x: 33.8 * 16, y: 27.4 * 16 },
+                { x: 29.4 * 16, y: 27.4 * 16 },
+              ];
+              benchRouteFrom = [
+                { x: 29.4 * 16, y: 27.4 * 16 },
+                { x: 33.8 * 16, y: 27.4 * 16 },
+                { x: 33.8 * 16, y: 22.8 * 16 },
+              ];
+              initTimer = 2.0;
+            }
+          }
+
+          this.animatedNpcs.push({
+            landmarkId: lm.id,
+            sheetKey,
+            sprite,
+            shadow,
+            talkBubble,
+            talkTimer: 0,
+            baseX: x,
+            baseY: y,
+            baseW: dw,
+            baseH: dh,
+            phase: x * 0.07 + y * 0.03,
+            facing: { x: 0, y: 1 },
+            walkTimer: 0,
+            stepDustTimer: 0.2,
+            greetCooldown: 0,
+            hopAnim: 0,
+            state: 'idle',
+            stateTimer: initTimer,
+            targetX: x,
+            targetY: y,
+            waypoints: [],
+            patrolBounds,
+            benchSeatIndex,
+            benchRouteTo,
+            benchRouteFrom,
+          });
+        } else {
+          const sprite = this.add.image(x, y, lm.spriteKey).setOrigin(0.5, 0.85).setDisplaySize(dw, dh);
+          sprite.setDepth(y);
+        }
+      }
+
+      if (lm.solid) {
+        const bw = Math.min(dw * 0.72, 76);
+        const bh = Math.min(dh * 0.36, 30);
+        this.solidRects.push(new Phaser.Geom.Rectangle(x - bw / 2, y - bh, bw, bh));
+      }
+    }
+  }
+
+  private buildWorldSeats(): void {
+    this.worldSeats = [];
+    this.seatOccupiedBy.clear();
+    if (this.zoneDef.id === 'farm') {
+      // Wooden bench right below Grandma's Eatery porch (pixel-verified from farm_bench_grid.png)
+      this.solidRects.push(new Phaser.Geom.Rectangle(10.1 * 16, 14.7 * 16, 3.9 * 16, 0.9 * 16));
+      this.worldSeats.push(
+        {
+          index: 0,
+          x: 11.2 * 16,
+          y: 15.35 * 16,
+          standY: 16.4 * 16,
+          facing: 'down',
+          label: 'Sit on Porch Bench',
+        },
+        {
+          index: 1,
+          x: 13.0 * 16,
+          y: 15.35 * 16,
+          standY: 16.4 * 16,
+          facing: 'down',
+          label: 'Sit on Porch Bench',
+        }
+      );
+    } else if (this.zoneDef.id === 'plaza') {
+      // Left & Right wooden park benches flanking the Community Notice Board (solids already in zones.ts)
+      this.worldSeats.push(
+        {
+          index: 0,
+          x: 17.4 * 16,
+          y: 26.55 * 16,
+          standY: 27.4 * 16,
+          facing: 'down',
+          label: 'Sit on Plaza Bench',
+        },
+        {
+          index: 1,
+          x: 18.9 * 16,
+          y: 26.55 * 16,
+          standY: 27.4 * 16,
+          facing: 'down',
+          label: 'Sit on Plaza Bench',
+        },
+        {
+          index: 2,
+          x: 29.4 * 16,
+          y: 26.55 * 16,
+          standY: 27.4 * 16,
+          facing: 'down',
+          label: 'Sit on Plaza Bench',
+        },
+        {
+          index: 3,
+          x: 30.9 * 16,
+          y: 26.55 * 16,
+          standY: 27.4 * 16,
+          facing: 'down',
+          label: 'Sit on Plaza Bench',
+        }
+      );
+    }
+  }
+
+  private buildPlacedBuildings(): void {
+    for (const obj of this.placedBuildingObjs) {
+      obj.destroy();
+    }
+    this.placedBuildingObjs = [];
+    this.buildingSolids = [];
+    if (this.zoneDef.id !== 'farm') return;
+
+    this.lastBuildingCount = GameBus.gsm.state.buildings.length;
+    for (const b of GameBus.gsm.state.buildings) {
+      const def = FARM_BUILDINGS[b.kind];
+      const cx = (b.tx + def.tileW / 2) * 16;
+      const by = (b.ty + def.tileH) * 16;
+
+      const apron = this.add
+        .image(cx, by + 4, 'fx_dirt_apron')
+        .setDisplaySize(def.tileW * 16 + 10, b.kind === 'well' ? 18 : 26)
+        .setDepth(1);
+      const shadow = this.add
+        .image(cx, by - 2, 'fx_shadow')
+        .setDisplaySize(def.displayW * 0.88, Math.min(18, def.displayH * 0.24))
+        .setDepth(Math.max(2, by - 2));
+      const sprite = this.add
+        .image(cx, by, def.spriteKey)
+        .setOrigin(0.5, 0.94)
+        .setDisplaySize(def.displayW, def.displayH)
+        .setDepth(by);
+
+      this.placedBuildingObjs.push(apron, shadow, sprite);
+      this.buildingSolids.push(
+        new Phaser.Geom.Rectangle(b.tx * 16 + 4, b.ty * 16 + 4, def.tileW * 16 - 8, def.tileH * 16 - 6)
+      );
+    }
+  }
+
+  private enterBuildMode(): void {
+    const pb = GameBus.pendingBuild;
+    if (!pb || this.zoneDef.id !== 'farm') return;
+    const def = FARM_BUILDINGS[pb.kind];
+
+    // Pick first valid open meadow spot
+    let startTx = 31;
+    let startTy = 8;
+    const meadow = this.zoneDef.buildableBounds?.[0];
+    if (meadow) {
+      let found = false;
+      for (let ty = meadow.y + 1; ty <= meadow.y + meadow.h - def.tileH && !found; ty++) {
+        for (let tx = meadow.x + 1; tx <= meadow.x + meadow.w - def.tileW && !found; tx++) {
+          if (GameBus.gsm.canPlaceBuildingAt(pb.kind, tx, ty).ok) {
+            startTx = tx;
+            startTy = ty;
+            found = true;
+          }
+        }
+      }
+    }
+
+    this.buildCursorTx = startTx;
+    this.buildCursorTy = startTy;
+    this.buildModeActive = true;
+    this.buildPanX = (startTx + def.tileW / 2) * 16;
+    this.buildPanY = (startTy + def.tileH / 2) * 16;
+
+    this.cameras.main.stopFollow();
+    this.cameras.main.centerOn(this.buildPanX, this.buildPanY);
+
+    this.buildOverlayGfx = this.add.graphics().setDepth(9000);
+    this.buildGhostSprite = this.add
+      .image((startTx + def.tileW / 2) * 16, (startTy + def.tileH) * 16, def.spriteKey)
+      .setOrigin(0.5, 0.94)
+      .setDisplaySize(def.displayW, def.displayH)
+      .setAlpha(0.76)
+      .setDepth(9001);
+
+    this.updateBuildPreview();
+  }
+
+  private updateBuildPreview(): void {
+    const pb = GameBus.pendingBuild;
+    const gfx = this.buildOverlayGfx;
+    const ghost = this.buildGhostSprite;
+    if (!pb || !gfx || !ghost) return;
+
+    const def = FARM_BUILDINGS[pb.kind];
+    const check = GameBus.gsm.canPlaceBuildingAt(pb.kind, this.buildCursorTx, this.buildCursorTy);
+
+    gfx.clear();
+    // Subtle yellow outlines around buildable meadows
+    for (const z of this.zoneDef.buildableBounds ?? []) {
+      gfx.fillStyle(0xfff2a6, 0.12);
+      gfx.fillRect(z.x * 16, z.y * 16, z.w * 16, z.h * 16);
+      gfx.lineStyle(1, 0xffe89c, 0.55);
+      gfx.strokeRect(z.x * 16 + 0.5, z.y * 16 + 0.5, z.w * 16 - 1, z.h * 16 - 1);
+    }
+
+    const bx = this.buildCursorTx * 16;
+    const by = this.buildCursorTy * 16;
+    const bw = def.tileW * 16;
+    const bh = def.tileH * 16;
+    const color = check.ok ? 0x3cd070 : 0xff5252;
+
+    gfx.fillStyle(color, 0.3);
+    gfx.fillRect(bx, by, bw, bh);
+    gfx.lineStyle(1, color, 0.95);
+    gfx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    // Individual footprint grid cells
+    gfx.lineStyle(1, color, 0.45);
+    for (let cx = 1; cx < def.tileW; cx++) {
+      gfx.lineBetween(bx + cx * 16, by, bx + cx * 16, by + bh);
+    }
+    for (let cy = 1; cy < def.tileH; cy++) {
+      gfx.lineBetween(bx, by + cy * 16, bx + bw, by + cy * 16);
+    }
+
+    ghost
+      .setPosition(bx + bw / 2, by + bh)
+      .setTint(check.ok ? 0xa8ffbe : 0xff9999);
+
+    GameBus.onBuildModeChanged?.({
+      kind: def.kind,
+      name: def.name,
+      valid: check.ok,
+      reason: check.reason,
+    });
+  }
+
+  private confirmBuildPlacement(): void {
+    const pb = GameBus.pendingBuild;
+    if (!pb || !this.buildModeActive) return;
+    const def = FARM_BUILDINGS[pb.kind];
+    const res = GameBus.gsm.constructBuilding(pb.kind, pb.mode, this.buildCursorTx, this.buildCursorTy);
+    if (!res.ok) {
+      GameBus.audio.play('error');
+      GameBus.toast(res.message);
+      this.updateBuildPreview();
+      return;
+    }
+
+    GameBus.audio.play('fanfare');
+    const cx = (this.buildCursorTx + def.tileW / 2) * 16;
+    const by = (this.buildCursorTy + def.tileH) * 16;
+    for (let i = -2; i <= 2; i++) {
+      this.spawnDustPuff(cx + i * 16, by, 0xfff0c8);
+    }
+    this.spawnBurst(cx, by - 26, 0xffe066, 12, 34);
+    this.cameras.main.shake(90, 0.0028);
+    GameBus.toast(res.message);
+    this.exitBuildMode();
+    this.buildPlacedBuildings();
+    this.rebuildAnimals();
+  }
+
+  private cancelBuildPlacement(): void {
+    if (!this.buildModeActive) return;
+    GameBus.audio.play('click');
+    GameBus.toast('Cancelled building placement.');
+    this.exitBuildMode();
+  }
+
+  private exitBuildMode(): void {
+    GameBus.pendingBuild = null;
+    this.buildModeActive = false;
+    this.buildOverlayGfx?.destroy();
+    this.buildOverlayGfx = undefined;
+    this.buildGhostSprite?.destroy();
+    this.buildGhostSprite = undefined;
+    GameBus.onBuildModeChanged?.(null);
+    this.cameras.main.startFollow(this.player, false, 0.14, 0.14);
+  }
+
+  private buildPortalLabels(): void {
+    const worldW = this.zoneDef.cols * 16;
+    const worldH = this.zoneDef.rows * 16;
+    for (const pt of this.zoneDef.portals) {
+      const cx = Phaser.Math.Clamp((pt.tx + pt.w / 2) * 16, 48, worldW - 52);
+      const cy = Phaser.Math.Clamp((pt.ty + pt.h / 2) * 16, 18, worldH - 18);
+      const label = pt.label.replace('To ', '› ');
+      const t = this.add
+        .text(cx, cy, label, {
+          fontFamily: 'Pixelify Sans, sans-serif',
+          fontSize: '9px',
+          color: '#fff2cf',
+          stroke: '#24140c',
+          strokeThickness: 3,
+          resolution: 2,
+        })
+        .setOrigin(0.5, 0.5)
+        .setAlpha(0)
+        .setDepth(9500);
+      this.portalLabels.push({ text: t, x: cx, y: cy });
+    }
+  }
+
+  private buildAtmosphere(worldW: number, worldH: number): void {
+    // 1. Day-phase screen color grading glaze
+    const phase = GameBus.gsm.state.phase;
+    const tintColor = phase === 'morning' ? 0xfff3cf : phase === 'afternoon' ? 0xffcb78 : 0x4b2a5a;
+    const tintAlpha = phase === 'morning' ? 0.05 : phase === 'afternoon' ? 0.08 : 0.16;
+    this.add
+      .rectangle(480, 270, 960, 540, tintColor, tintAlpha)
+      .setScrollFactor(0)
+      .setDepth(9600);
+    if (phase === 'evening') {
+      for (const halo of this.glowHalos) {
+        halo.setScale(1.25).setAlpha(halo.alpha * 1.45);
+      }
+    }
+
+    // 2. Per-zone ambient living elements
+    if (this.zoneDef.id === 'farm') {
+      // Drifting golden sunlit pollen motes
+      for (let i = 0; i < 12; i++) {
+        const mx = Phaser.Math.Between(64, worldW - 64);
+        const my = Phaser.Math.Between(80, worldH - 80);
+        const dot = this.add.rectangle(mx, my, 2, 2, 0xfff0b0, 0.5).setDepth(9200);
+        this.ambientMotes.push({
+          obj: dot,
+          baseX: mx,
+          baseY: my,
+          vx: 0.5 + Math.random() * 0.6,
+          vy: 0.4 + Math.random() * 0.5,
+          phase: Math.random() * Math.PI * 2,
+          kind: 'pollen',
+        });
+      }
+      // 3 flapping pixel butterflies around flowers and meadow
+      const bfSpots = [
+        { x: 18 * 16, y: 17 * 16, tint: 0xffd166 },
+        { x: 34 * 16, y: 13 * 16, tint: 0xfff3d4 },
+        { x: 12 * 16, y: 23 * 16, tint: 0xffb38a },
+      ];
+      for (const b of bfSpots) {
+        const img = this.add
+          .image(b.x, b.y, 'fx_butterfly_0')
+          .setDisplaySize(8, 6)
+          .setTint(b.tint)
+          .setDepth(9300);
+        this.ambientCritters.push({
+          img,
+          homeX: b.x,
+          homeY: b.y,
+          radiusX: Phaser.Math.Between(22, 42),
+          radiusY: Phaser.Math.Between(14, 24),
+          speed: 0.8 + Math.random() * 0.5,
+          phase: Math.random() * Math.PI * 2,
+          flapSpeed: 10 + Math.random() * 4,
+          isDragonfly: false,
+        });
+      }
+    } else if (this.zoneDef.id === 'plaza') {
+      // Gentle drifting fiesta pollen
+      for (let i = 0; i < 8; i++) {
+        const mx = Phaser.Math.Between(80, worldW - 80);
+        const my = Phaser.Math.Between(80, worldH - 80);
+        const dot = this.add.rectangle(mx, my, 2, 2, 0xffe8a3, 0.45).setDepth(9200);
+        this.ambientMotes.push({
+          obj: dot,
+          baseX: mx,
+          baseY: my,
+          vx: 0.55 + Math.random() * 0.4,
+          vy: 0.35 + Math.random() * 0.3,
+          phase: Math.random() * Math.PI * 2,
+          kind: 'pollen',
+        });
+      }
+    } else if (this.zoneDef.id === 'forest') {
+      // Diagonal dappled canopy sunlight shafts
+      const shafts = [
+        { x: 180, y: 200, w: 66, h: 360 },
+        { x: 410, y: 220, w: 78, h: 380 },
+        { x: 600, y: 180, w: 58, h: 340 },
+      ];
+      for (const s of shafts) {
+        this.add
+          .rectangle(s.x, s.y, s.w, s.h, 0xfff3be, 0.065)
+          .setRotation(-0.48)
+          .setDepth(8500);
+      }
+      // Drifting green leaves
+      for (let i = 0; i < 10; i++) {
+        const lx = Phaser.Math.Between(90, worldW - 90);
+        const ly = Phaser.Math.Between(80, worldH - 120);
+        const leaf = this.add.image(lx, ly, 'fx_leaf').setDisplaySize(6, 4).setAlpha(0.72).setDepth(9100);
+        this.ambientMotes.push({
+          obj: leaf,
+          baseX: lx,
+          baseY: ly,
+          vx: 0.65 + Math.random() * 0.45,
+          vy: 0.5 + Math.random() * 0.4,
+          phase: Math.random() * Math.PI * 2,
+          kind: 'leaf',
+        });
+      }
+      // Gently pulsing pale-gold fireflies
+      for (let i = 0; i < 10; i++) {
+        const fx = Phaser.Math.Between(100, worldW - 100);
+        const fy = Phaser.Math.Between(120, worldH - 96);
+        const sp = this.add
+          .image(fx, fy, 'fx_sparkle')
+          .setDisplaySize(5, 5)
+          .setTint(0xffe88c)
+          .setAlpha(0.6)
+          .setDepth(9300);
+        this.ambientMotes.push({
+          obj: sp,
+          baseX: fx,
+          baseY: fy,
+          vx: 0.5 + Math.random() * 0.6,
+          vy: 0.4 + Math.random() * 0.5,
+          phase: Math.random() * Math.PI * 2,
+          kind: 'firefly',
+        });
+      }
+    } else if (this.zoneDef.id === 'river') {
+      // Shimmering pixel water glints across the turquoise river
+      for (let i = 0; i < 14; i++) {
+        const gx = Phaser.Math.Between(48, worldW - 48);
+        const gy = Phaser.Math.Between(23 * 16, 30 * 16);
+        const g = this.add
+          .rectangle(gx, gy, Phaser.Math.Between(3, 6), 2, 0xe8fbff, 0.55)
+          .setDepth(1.5);
+        this.ambientMotes.push({
+          obj: g,
+          baseX: gx,
+          baseY: gy,
+          vx: 0,
+          vy: 0,
+          phase: Math.random() * Math.PI * 2,
+          kind: 'glint',
+        });
+      }
+      // Subtle shoreline wave glints
+      for (let i = 0; i < 6; i++) {
+        const sx = 80 + i * 116;
+        const g = this.add.rectangle(sx, 22.3 * 16, 10, 2, 0xffffff, 0.45).setDepth(1.5);
+        this.ambientMotes.push({
+          obj: g,
+          baseX: sx,
+          baseY: 22.3 * 16,
+          vx: 0,
+          vy: 0,
+          phase: i * 1.1,
+          kind: 'glint',
+        });
+      }
+      // 2 darting teal-amber dragonflies near reeds & dock
+      const dfSpots = [
+        { x: 14 * 16, y: 21 * 16, tint: 0x7ce6e0 },
+        { x: 30 * 16, y: 21 * 16, tint: 0xffc86b },
+      ];
+      for (const d of dfSpots) {
+        const img = this.add
+          .image(d.x, d.y, 'fx_butterfly_0')
+          .setDisplaySize(8, 5)
+          .setTint(d.tint)
+          .setDepth(9300);
+        this.ambientCritters.push({
+          img,
+          homeX: d.x,
+          homeY: d.y,
+          radiusX: 44,
+          radiusY: 16,
+          speed: 1.9,
+          phase: Math.random() * Math.PI * 2,
+          flapSpeed: 18,
+          isDragonfly: true,
+        });
+      }
+    }
+  }
+
+  private spawnBurst(x: number, y: number, color: number, count: number, spread = 18): void {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+      const dist = Phaser.Math.Between(Math.round(spread * 0.5), spread);
+      const px = this.add.rectangle(x, y, 2, 2, color, 1).setDepth(9800);
+      this.tweens.add({
+        targets: px,
+        x: x + Math.cos(ang) * dist,
+        y: y + Math.sin(ang) * dist - 5,
+        alpha: 0,
+        duration: Phaser.Math.Between(280, 460),
+        onComplete: () => px.destroy(),
+      });
+    }
+  }
+
+  private rebuildAnimals(): void {
+    for (const a of this.animalEntities) {
+      a.sprite.destroy();
+      a.shadow.destroy();
+      a.badgeIcon.destroy();
+    }
+    this.animalEntities = [];
+    this.buildAnimals();
+  }
+
+  private buildAnimals(): void {
+    for (const data of GameBus.gsm.state.animals) {
+      const sheetKey =
+        data.species === 'chicken'
+          ? 'chicken_sheet'
+          : data.species === 'pig'
+            ? 'pig_sheet'
+            : 'goat_sheet';
+      const size = data.species === 'chicken' ? 22 : data.species === 'pig' ? 38 : 34;
+      const shW = data.species === 'chicken' ? 14 : 24;
+      const shH = data.species === 'chicken' ? 5 : 8;
+      const shadow = this.add.image(data.x, data.y + 3, 'fx_shadow').setDisplaySize(shW, shH);
+      const sprite = this.add.image(data.x, data.y, sheetKey, 0).setOrigin(0.5, 0.85).setDisplaySize(size, size);
+      const badgeIcon = this.add
+        .image(data.x, data.y - size * 0.9, 'fx_feed_pip')
+        .setDisplaySize(12, 12)
+        .setOrigin(0.5, 1)
+        .setVisible(false);
+      this.animalEntities.push({
+        data,
+        sprite,
+        shadow,
+        badgeIcon,
+        baseSize: size,
+        phase: Math.random() * Math.PI * 2,
+        peckTimer: Phaser.Math.Between(1800, 4200),
+        peckAnim: 0,
+        moveTimer: Phaser.Math.Between(1200, 3200),
+        dirX: 0,
+        dirY: 0,
+      });
+    }
+  }
+
+  private buildResourceNodes(): void {
+    const isRainy = GameBus.gsm.state.weather === 'rainy';
+    const weaponTier = GameBus.gsm.state.upgrades.weapon;
+    const treeHits = weaponTier === 1 ? 4 : weaponTier === 2 ? 3 : 2;
+
+    for (const sp of this.zoneDef.forageSpawns) {
+      if (sp.rainOnly && !isRainy) continue;
+
+      if (sp.kind === 'saba_banana') {
+        const regrow = GameBus.gsm.state.bananaRegrowDays[sp.id] ?? 0;
+        const depleted = regrow > 0;
+        const x = sp.tx * 16 + 8;
+        const y = sp.ty * 16 + 15;
+        const shadow = this.add.image(x, y + 1, 'fx_shadow').setDisplaySize(26, 8).setDepth(y - 2);
+        const sprite = this.add
+          .image(x, y, depleted ? 'nature_tree_banana_empty' : 'nature_tree_banana_fruiting')
+          .setOrigin(0.5, 0.92)
+          .setDisplaySize(54, 64)
+          .setDepth(y);
+        this.swayingProps.push({ img: sprite, phase: x * 0.05 + y * 0.03, amp: 0.025 });
+        const solidRect = new Phaser.Geom.Rectangle(x - 7, y - 10, 14, 10);
+        this.solidRects.push(solidRect);
+        this.nodes.push({
+          id: sp.id,
+          kind: 'banana_tree',
+          itemId: 'saba_banana',
+          x,
+          y,
+          sprite,
+          shadow,
+          label: 'Harvest Saba Banana',
+          hitCount: 0,
+          maxHits: 1,
+          depleted,
+          solidRect,
+        });
+        continue;
+      }
+
+      if (sp.kind === 'tamarind' || sp.kind === 'coconut') {
+        const regrowMap =
+          sp.kind === 'tamarind' ? GameBus.gsm.state.tamarindRegrowDays : GameBus.gsm.state.coconutRegrowDays;
+        const depleted = (regrowMap[sp.id] ?? 0) > 0;
+        const x = sp.tx * 16 + 8;
+        const y = sp.ty * 16 + 15;
+        const isTamarind = sp.kind === 'tamarind';
+        const dw = isTamarind ? 58 : 56;
+        const dh = isTamarind ? 68 : 72;
+        const tex = isTamarind
+          ? depleted
+            ? 'nature_tree_tamarind_empty'
+            : 'nature_tree_tamarind_fruiting'
+          : depleted
+            ? 'nature_tree_coconut_empty'
+            : 'nature_tree_coconut_fruiting';
+        const shadow = this.add.image(x, y + 1, 'fx_shadow').setDisplaySize(28, 9).setDepth(y - 2);
+        const sprite = this.add
+          .image(x, y, tex)
+          .setOrigin(0.5, 0.92)
+          .setDisplaySize(dw, dh)
+          .setDepth(y);
+        this.swayingProps.push({ img: sprite, phase: x * 0.05 + y * 0.03, amp: isTamarind ? 0.018 : 0.028 });
+        const solidRect = new Phaser.Geom.Rectangle(x - 7, y - 10, 14, 10);
+        this.solidRects.push(solidRect);
+        this.nodes.push({
+          id: sp.id,
+          kind: 'fruit_tree',
+          itemId: sp.kind,
+          x,
+          y,
+          sprite,
+          shadow,
+          label: isTamarind ? 'Harvest Sampalok (Tamarind)' : 'Harvest Niyog (Coconut)',
+          hitCount: 0,
+          maxHits: 1,
+          depleted,
+          solidRect,
+        });
+        continue;
+      }
+
+      if (GameBus.gsm.state.foragedToday.includes(sp.id)) continue;
+      const x = sp.tx * 16 + 8;
+      const y = sp.ty * 16 + 12;
+      const isKabute = sp.kind === 'kabute';
+      const tex = isKabute ? 'nature_forage_kabute' : `item_${sp.kind}`;
+      const dw = isKabute ? 24 : sp.kind === 'river_clam' ? 18 : 20;
+      const dh = isKabute ? 20 : dw;
+      const shW = isKabute ? 18 : sp.kind === 'river_clam' ? 14 : 15;
+      const shadow = this.add.image(x, y + 1, 'fx_shadow').setDisplaySize(shW, 6).setDepth(y - 1);
+      const sprite = this.add
+        .image(x, y, tex)
+        .setOrigin(0.5, 0.88)
+        .setDisplaySize(dw, dh)
+        .setDepth(y);
+      this.nodes.push({
+        id: sp.id,
+        kind: 'forage',
+        itemId: sp.kind,
+        x,
+        y,
+        sprite,
+        shadow,
+        label: isKabute ? (isRainy ? 'Forage Wild Kabute (2× Rain Bonus)' : 'Forage Wild Kabute') : `Forage ${ITEMS[sp.kind].name}`,
+        hitCount: 0,
+        maxHits: 1,
+        depleted: false,
+      });
+    }
+
+    for (const sp of this.zoneDef.scavengeSpawns) {
+      if (sp.kind === 'hardwood') {
+        const regrow = GameBus.gsm.state.treeRegrowDays[sp.id] ?? 0;
+        const depleted = regrow > 0;
+        const x = sp.tx * 16 + 8;
+        const y = sp.ty * 16 + 15;
+        const shadow = this.add
+          .image(x, y + 2, 'fx_shadow')
+          .setDisplaySize(depleted ? 22 : 34, depleted ? 7 : 10)
+          .setDepth(y - 2);
+        const sprite = this.add
+          .image(x, y, depleted ? 'nature_tree_stump' : 'nature_tree_narra')
+          .setOrigin(0.5, 0.92)
+          .setDisplaySize(depleted ? 30 : 56, depleted ? 26 : 68)
+          .setDepth(y);
+        let solidRect: Phaser.Geom.Rectangle | undefined;
+        if (!depleted) {
+          this.swayingProps.push({ img: sprite, phase: x * 0.04 + y * 0.02, amp: 0.018 });
+          solidRect = new Phaser.Geom.Rectangle(x - 8, y - 12, 16, 12);
+          this.solidRects.push(solidRect);
+        }
+        this.nodes.push({
+          id: sp.id,
+          kind: 'tree',
+          itemId: 'hardwood',
+          x,
+          y,
+          sprite,
+          shadow,
+          label: 'Chop Narra Tree',
+          hitCount: 0,
+          maxHits: treeHits,
+          depleted,
+          solidRect,
+        });
+        continue;
+      }
+
+      if (GameBus.gsm.state.scavengedToday.includes(sp.id)) continue;
+      const x = sp.tx * 16 + 8;
+      const y = sp.ty * 16 + 14;
+      const tex = sp.kind === 'bamboo' ? 'nature_bamboo' : sp.kind === 'river_ore' ? 'nature_river_ore' : 'nature_ore';
+      const dw = sp.kind === 'bamboo' ? 36 : sp.kind === 'river_ore' ? 36 : 34;
+      const dh = sp.kind === 'bamboo' ? 46 : sp.kind === 'river_ore' ? 34 : 32;
+      const shadow = this.add.image(x, y + 2, 'fx_shadow').setDisplaySize(26, 8).setDepth(y - 1);
+      const sprite = this.add
+        .image(x, y, tex)
+        .setOrigin(0.5, 0.9)
+        .setDisplaySize(dw, dh)
+        .setDepth(y);
+      this.nodes.push({
+        id: sp.id,
+        kind: 'scavenge',
+        itemId: sp.kind,
+        x,
+        y,
+        sprite,
+        shadow,
+        label: `Gather ${ITEMS[sp.kind].name}`,
+        hitCount: 0,
+        maxHits: 2,
+        depleted: false,
+      });
+    }
+  }
+
+  private buildEnemies(): void {
+    for (const sp of this.zoneDef.enemySpawns) {
+      const x = sp.tx * 16 + 8;
+      const y = sp.ty * 16 + 10;
+      const maxHp = sp.species === 'wild_boar' ? 48 : sp.species === 'river_crab' ? 34 : 24;
+      const size = sp.species === 'wild_boar' ? 46 : sp.species === 'jungle_fowl' ? 28 : 32;
+      const shW = sp.species === 'wild_boar' ? 30 : sp.species === 'jungle_fowl' ? 16 : 22;
+      const shH = sp.species === 'wild_boar' ? 9 : sp.species === 'jungle_fowl' ? 6 : 7;
+      const sheetKey =
+        sp.species === 'wild_boar'
+          ? 'boar_sheet'
+          : sp.species === 'jungle_fowl'
+            ? 'fowl_sheet'
+            : 'crab_sheet';
+      const shadow = this.add.image(x, y + 3, 'fx_shadow').setDisplaySize(shW, shH);
+      const sprite = this.add
+        .image(x, y, sheetKey, 0)
+        .setOrigin(0.5, 0.85)
+        .setDisplaySize(size, size);
+      const hpBar = this.add.rectangle(x, y - size * 0.72, 24, 3, 0xe35240).setOrigin(0.5, 0.5).setVisible(false);
+      this.enemies.push({
+        id: sp.id,
+        species: sp.species,
+        sprite,
+        shadow,
+        hpBar,
+        baseSize: size,
+        phase: Math.random() * Math.PI * 2,
+        hp: maxHp,
+        maxHp,
+        homeX: x,
+        homeY: y,
+        vx: 0,
+        vy: 0,
+        state: 'patrol',
+        stateTimer: Phaser.Math.Between(1000, 2200),
+        hitFlash: 0,
+        targetX: x,
+        targetY: y,
+      });
+    }
+  }
+
+  update(_time: number, delta: number): void {
+    const dt = Math.min(delta, 50) / 1000;
+    this.animTime += dt;
+    this.actionPunchTimer = Math.max(0, this.actionPunchTimer - dt);
+
+    // Animated water shimmer
+    this.waterAnimTimer += delta;
+    if (this.waterAnimTimer > 550 && this.waterTiles.length > 0) {
+      this.waterAnimTimer = 0;
+      this.waterFrame = 1 - this.waterFrame;
+      const tex = this.waterFrame === 0 ? 'tiles_water_0' : 'tiles_water_1';
+      for (const wt of this.waterTiles) wt.img.setTexture(tex, wt.frame).setDisplaySize(16, 16);
+    }
+
+    // Gentle tropical breeze sway on palms, bananas, bamboo, hibiscus, and reeds
+    for (let i = this.swayingProps.length - 1; i >= 0; i--) {
+      const sp = this.swayingProps[i];
+      if (!sp.img.active) {
+        this.swayingProps.splice(i, 1);
+        continue;
+      }
+      sp.img.setRotation(Math.sin(this.animTime * 1.7 + sp.phase) * sp.amp);
+    }
+
+    // Gentle warm lantern/hearth glow pulse
+    for (let i = 0; i < this.glowHalos.length; i++) {
+      const base = this.zoneDef.id === 'farm' ? 0.12 : 0.14;
+      const eveningBoost = GameBus.gsm.state.phase === 'evening' ? 1.4 : 1;
+      this.glowHalos[i].setAlpha((base + Math.sin(this.animTime * 3.6 + i * 1.4) * 0.04) * eveningBoost);
+    }
+
+    // Living-world butterflies & dragonflies
+    for (const c of this.ambientCritters) {
+      const ang = this.animTime * c.speed + c.phase;
+      const nx = c.homeX + Math.cos(ang) * c.radiusX;
+      const ny = c.homeY + Math.sin(ang * (c.isDragonfly ? 2 : 1.4)) * c.radiusY;
+      c.img.setFlipX(nx < c.img.x);
+      c.img.setPosition(nx, ny);
+      c.img.setTexture(Math.floor(this.animTime * c.flapSpeed + c.phase) % 2 === 0 ? 'fx_butterfly_0' : 'fx_butterfly_1');
+    }
+
+    // Living-world pollen, fireflies, leaves & shimmering river water glints
+    for (const m of this.ambientMotes) {
+      if (m.kind === 'glint') {
+        m.obj.setAlpha(0.15 + (Math.sin(this.animTime * 2.8 + m.phase) + 1) * 0.34);
+      } else if (m.kind === 'firefly') {
+        m.obj.x = m.baseX + Math.sin(this.animTime * m.vx + m.phase) * 14;
+        m.obj.y = m.baseY + Math.cos(this.animTime * m.vy + m.phase) * 10;
+        m.obj.setAlpha(0.14 + (Math.sin(this.animTime * 3.2 + m.phase) + 1) * 0.36);
+      } else if (m.kind === 'leaf') {
+        const drop = (this.animTime * 10 * m.vy + m.phase * 12) % 48;
+        m.obj.x = m.baseX + Math.sin(this.animTime * 1.6 + m.phase) * 12;
+        m.obj.y = m.baseY + drop;
+        m.obj.setAlpha(drop > 38 ? (48 - drop) / 14 : 0.72);
+      } else {
+        m.obj.x = m.baseX + Math.sin(this.animTime * m.vx + m.phase) * 10;
+        m.obj.y = m.baseY + Math.cos(this.animTime * m.vy + m.phase) * 7;
+        m.obj.setAlpha(0.24 + (Math.sin(this.animTime * 2.4 + m.phase) + 1) * 0.25);
+      }
+    }
+
+    // Plaza fountain droplets & blacksmith forge chimney sparks
+    this.ambientFxTimer -= dt;
+    if (this.ambientFxTimer <= 0) {
+      if (this.zoneDef.id === 'plaza') {
+        this.ambientFxTimer = 0.28;
+        // Central fountain sparkle splash
+        const fx = 24 * 16 + Phaser.Math.Between(-14, 14);
+        const fy = 16.5 * 16 + Phaser.Math.Between(-6, 6);
+        const drop = this.add.rectangle(fx, fy, 2, 2, 0xd8f6ff, 0.85).setDepth(fy + 20);
+        this.tweens.add({
+          targets: drop,
+          y: fy - Phaser.Math.Between(5, 11),
+          alpha: 0,
+          duration: 420,
+          onComplete: () => drop.destroy(),
+        });
+        // Blacksmith forge hearth ember spark
+        const bx = 39 * 16 + Phaser.Math.Between(-4, 4);
+        const by = 8.6 * 16;
+        const ember = this.add.rectangle(bx, by, 2, 2, Math.random() < 0.5 ? 0xffbe55 : 0xff732b, 0.9).setDepth(by + 60);
+        this.tweens.add({
+          targets: ember,
+          y: by - Phaser.Math.Between(12, 22),
+          x: bx + Phaser.Math.Between(-4, 4),
+          alpha: 0,
+          duration: 620,
+          onComplete: () => ember.destroy(),
+        });
+      } else {
+        this.ambientFxTimer = 1.0;
+      }
+    }
+
+    // Subtle sparkle twinkles on ready farm crops
+    if (this.zoneDef.id === 'farm') {
+      this.cropTwinkleTimer -= dt;
+      if (this.cropTwinkleTimer <= 0) {
+        this.cropTwinkleTimer = 0.72;
+        const ready = GameBus.gsm.state.plots.filter((p) => p.ready);
+        if (ready.length > 0) {
+          const pick = ready[Math.floor(Math.random() * ready.length)];
+          const sp = this.add
+            .image(pick.tx * 16 + Phaser.Math.Between(4, 12), pick.ty * 16 + 4, 'fx_sparkle')
+            .setDisplaySize(5, 5)
+            .setDepth(pick.ty * 16 + 30);
+          this.tweens.add({
+            targets: sp,
+            y: sp.y - 6,
+            alpha: 0,
+            duration: 560,
+            onComplete: () => sp.destroy(),
+          });
+        }
+      }
+    }
+
+    // Proximity-fade road exit chevrons so open roads stay uncluttered
+    for (const pl of this.portalLabels) {
+      const dist = Math.hypot(this.player.x - pl.x, this.player.y - pl.y);
+      const targetAlpha = dist < 110 ? Math.min(0.95, (110 - dist) / 36) : 0;
+      pl.text.setAlpha(targetAlpha);
+    }
+
+    // Sleek rain dashes & occasional subtle ground ripples
+    const worldW = this.zoneDef.cols * this.zoneDef.tileSize;
+    const worldH = this.zoneDef.rows * this.zoneDef.tileSize;
+    if (this.rainGroup.length > 0) {
+      for (const drop of this.rainGroup) {
+        drop.x -= 28 * dt;
+        drop.y += 220 * dt;
+        if (drop.y > worldH || drop.x < 0) {
+          drop.x = Phaser.Math.Between(0, worldW + 30);
+          drop.y = Phaser.Math.Between(-24, 32);
+        }
+      }
+      this.rainRippleTimer -= dt;
+      if (this.rainRippleTimer <= 0) {
+        this.rainRippleTimer = 0.085;
+        const rx = this.cameras.main.scrollX + Phaser.Math.Between(0, Math.round(this.cameras.main.width / this.cameras.main.zoom));
+        const ry = this.cameras.main.scrollY + Phaser.Math.Between(0, Math.round(this.cameras.main.height / this.cameras.main.zoom));
+        const ripple = this.add
+          .image(rx, ry, 'fx_rain_ripple')
+          .setDisplaySize(5, 3)
+          .setAlpha(0.5)
+          .setDepth(Math.max(2, ry + 10));
+        this.tweens.add({
+          targets: ripple,
+          displayWidth: 9,
+          displayHeight: 4,
+          alpha: 0,
+          duration: 260,
+          onComplete: () => ripple.destroy(),
+        });
+      }
+    }
+
+    if (GameBus.clearInputFlag) {
+      GameBus.clearInputFlag = false;
+      this.input.keyboard?.resetKeys();
+    }
+
+    if (GameBus.modalOpen || this.transitionLock) {
+      GameBus.setPrompt(null);
+      this.interactPointer.setVisible(false);
+      return;
+    }
+
+    // Live Blueprint Placement Mode: pan camera freely, Esc cancels, E/Space confirms
+    if (this.buildModeActive && GameBus.pendingBuild) {
+      GameBus.setPrompt(null);
+      if (this.escKey && Phaser.Input.Keyboard.JustDown(this.escKey)) {
+        this.cancelBuildPlacement();
+        return;
+      }
+      if (Phaser.Input.Keyboard.JustDown(this.keys.E) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE)) {
+        this.confirmBuildPlacement();
+        return;
+      }
+      let px = GameBus.mobile.moveX;
+      let py = GameBus.mobile.moveY;
+      if (this.keys.A.isDown || this.keys.LEFT.isDown) px -= 1;
+      if (this.keys.D.isDown || this.keys.RIGHT.isDown) px += 1;
+      if (this.keys.W.isDown || this.keys.UP.isDown) py -= 1;
+      if (this.keys.S.isDown || this.keys.DOWN.isDown) py += 1;
+      const plen = Math.hypot(px, py);
+      if (plen > 0.1) {
+        px /= Math.max(1, plen);
+        py /= Math.max(1, plen);
+        this.buildPanX = Phaser.Math.Clamp(this.buildPanX + px * 210 * dt, 240, worldW - 240);
+        this.buildPanY = Phaser.Math.Clamp(this.buildPanY + py * 210 * dt, 135, worldH - 135);
+        this.cameras.main.centerOn(this.buildPanX, this.buildPanY);
+      }
+      return;
+    }
+
+    // Hotbar shortcuts
+    if (Phaser.Input.Keyboard.JustDown(this.keys.ONE)) GameBus.gsm.setEquippedSlot('hoe');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.TWO)) GameBus.gsm.setEquippedSlot('watering_can');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.THREE)) GameBus.gsm.setEquippedSlot('weapon');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.FOUR)) GameBus.gsm.setEquippedSlot('seed');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) {
+      const next = GameBus.gsm.cycleSeed();
+      GameBus.toast(`Seed: ${ITEMS[next].name}`);
+    }
+
+    this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+
+    // Movement input (Keyboard + Mobile virtual joystick)
+    let mx = GameBus.mobile.moveX;
+    let my = GameBus.mobile.moveY;
+    if (this.keys.A.isDown || this.keys.LEFT.isDown) mx -= 1;
+    if (this.keys.D.isDown || this.keys.RIGHT.isDown) mx += 1;
+    if (this.keys.W.isDown || this.keys.UP.isDown) my -= 1;
+    if (this.keys.S.isDown || this.keys.DOWN.isDown) my += 1;
+
+    const len = Math.hypot(mx, my);
+    const wantDash = Phaser.Input.Keyboard.JustDown(this.keys.SHIFT) || GameBus.mobile.dashPressed;
+    const wantUse = Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || GameBus.mobile.usePressed;
+    const wantInteract = Phaser.Input.Keyboard.JustDown(this.keys.E) || GameBus.mobile.interactPressed;
+
+    // Seated resting state on outdoor benches (recovers +4 STA every 1.5s)
+    if (this.playerSeatedSeat) {
+      GameBus.mobile.dashPressed = false;
+      GameBus.mobile.usePressed = false;
+      GameBus.mobile.interactPressed = false;
+      if (len > 0.1 || wantDash || wantUse || wantInteract) {
+        this.standFromSeat();
+      } else {
+        const seat = this.playerSeatedSeat;
+        this.player.setPosition(seat.x, seat.y).setDepth(seat.y + 6);
+        this.playerShadow.setPosition(seat.x, seat.y + 4).setDepth(seat.y + 4);
+        applyCharacterSeatedPose({
+          sprite: this.player,
+          shadow: this.playerShadow,
+          sheetKey: this.playerSheetKey,
+          seatFacing: seat.facing,
+          animTime: this.animTime,
+          baseSize: 44,
+        });
+        this.restRegenTimer += dt;
+        if (this.restRegenTimer >= 1.5) {
+          this.restRegenTimer = 0;
+          const st = GameBus.gsm.state;
+          if (st.stamina < st.maxStamina) {
+            st.stamina = Math.min(st.maxStamina, st.stamina + 4);
+            GameBus.gsm.emit();
+            this.spawnBurst(seat.x, seat.y - 18, 0xffe066, 5, 14);
+            this.floatingText(seat.x, seat.y - 36, '+4 STA', '#ffe89c');
+          }
+        }
+        this.updateNpcs(dt);
+        this.updateAnimals(dt);
+        this.updateEnemies(dt);
+        this.updatePrompt();
+        return;
+      }
+    }
+
+    if (len > 0.1) {
+      mx /= Math.max(1, len);
+      my /= Math.max(1, len);
+      if (Math.abs(mx) >= Math.abs(my)) {
+        this.facing = { x: Math.sign(mx), y: 0 };
+      } else {
+        this.facing = { x: 0, y: Math.sign(my) };
+      }
+    }
+
+    // Dash
+    GameBus.mobile.dashPressed = false;
+    if (wantDash && this.dashCooldown <= 0 && GameBus.gsm.spendStamina(4)) {
+      this.dashTimer = 0.16;
+      this.dashCooldown = 0.65;
+      this.invulnTimer = Math.max(this.invulnTimer, 0.25);
+      this.dashDir = len > 0.1 ? { x: mx, y: my } : { ...this.facing };
+      GameBus.audio.play('dash');
+      this.spawnDustPuff(this.player.x, this.player.y + 1, 0xfff0c8);
+    }
+
+    const baseSpeed = 98;
+    const vx = this.dashTimer > 0 ? this.dashDir.x * 235 : mx * baseSpeed;
+    const vy = this.dashTimer > 0 ? this.dashDir.y * 235 : my * baseSpeed;
+    if (this.dashTimer > 0) this.dashTimer = Math.max(0, this.dashTimer - dt);
+
+    this.moveWithCollisions(vx * dt, vy * dt);
+
+    // Chef Sprite Orientation, Walk Bounce, Breathing, Dust & Dash Ghosts
+    this.updatePlayerVisual(len > 0.1 || this.dashTimer > 0, dt);
+
+    // Use Tool / Attack
+    GameBus.mobile.usePressed = false;
+    if (wantUse) {
+      this.actionPunchTimer = 0.16;
+      this.useEquippedAction();
+    }
+
+    // Interact
+    GameBus.mobile.interactPressed = false;
+    if (wantInteract) {
+      this.tryInteract();
+    }
+
+    // Update Tile Cursor (when on farm)
+    this.updateTileCursor();
+
+    // Update NPCs, Animals & Enemies
+    this.updateNpcs(dt);
+    this.updateAnimals(dt);
+    this.updateEnemies(dt);
+
+    // Check Zone Portals
+    this.checkPortals();
+
+    // Update Contextual Interaction Prompt
+    this.updatePrompt();
+  }
+
+  private sitOnSeat(seat: WorldSeat): void {
+    if (this.seatOccupiedBy.has(seat.index)) return;
+    this.playerSeatedSeat = seat;
+    this.seatOccupiedBy.set(seat.index, 'player');
+    this.restRegenTimer = 0;
+    this.dashTimer = 0;
+    this.walkAnimTimer = 0;
+    this.facing = { x: 0, y: 1 };
+    this.player.setPosition(seat.x, seat.y).setDepth(seat.y + 6);
+    this.playerShadow.setPosition(seat.x, seat.y + 4).setDepth(seat.y + 4);
+    applyCharacterSeatedPose({
+      sprite: this.player,
+      shadow: this.playerShadow,
+      sheetKey: this.playerSheetKey,
+      seatFacing: seat.facing,
+      animTime: this.animTime,
+      baseSize: 44,
+    });
+    GameBus.audio.play('click');
+  }
+
+  private standFromSeat(): void {
+    const seat = this.playerSeatedSeat;
+    if (!seat) return;
+    if (this.seatOccupiedBy.get(seat.index) === 'player') {
+      this.seatOccupiedBy.delete(seat.index);
+    }
+    this.playerSeatedSeat = null;
+    this.restRegenTimer = 0;
+    this.facing = { x: 0, y: 1 };
+    this.player.setPosition(seat.x, seat.standY).setDepth(seat.standY);
+    this.playerShadow.setPosition(seat.x, seat.standY + 3).setDepth(seat.standY - 1);
+    applyCharacterWalkPose({
+      sprite: this.player,
+      shadow: this.playerShadow,
+      sheetKey: this.playerSheetKey,
+      facing: this.facing,
+      moving: false,
+      walkTimer: 0,
+      animTime: this.animTime,
+      baseSize: 44,
+    });
+  }
+
+  private moveWithCollisions(dx: number, dy: number): void {
+    const half = 7;
+    const blocked = (rect: Phaser.Geom.Rectangle) =>
+      this.solidRects.some((r) => Phaser.Geom.Intersects.RectangleToRectangle(rect, r)) ||
+      this.buildingSolids.some((r) => Phaser.Geom.Intersects.RectangleToRectangle(rect, r));
+
+    const nx = Phaser.Math.Clamp(this.player.x + dx, 8, this.zoneDef.cols * 16 - 8);
+    const boxX = new Phaser.Geom.Rectangle(nx - half, this.player.y - 6, half * 2, 10);
+    if (!blocked(boxX)) {
+      this.player.x = nx;
+    }
+
+    const ny = Phaser.Math.Clamp(this.player.y + dy, 8, this.zoneDef.rows * 16 - 8);
+    const boxY = new Phaser.Geom.Rectangle(this.player.x - half, ny - 6, half * 2, 10);
+    if (!blocked(boxY)) {
+      this.player.y = ny;
+    }
+
+    this.playerShadow.setPosition(this.player.x, this.player.y + 3).setDepth(this.player.y - 1);
+    this.player.setDepth(this.player.y);
+  }
+
+  private spawnDustPuff(x: number, y: number, color = 0xe8d4ad): void {
+    const puff = this.add.circle(x, y, Phaser.Math.Between(2, 3), color, 0.72).setDepth(y - 2);
+    this.tweens.add({
+      targets: puff,
+      y: y - 5,
+      scaleX: 1.6,
+      scaleY: 1.6,
+      alpha: 0,
+      duration: 280,
+      onComplete: () => puff.destroy(),
+    });
+  }
+
+  private updatePlayerVisual(moving: boolean, dt: number): void {
+    if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 18) % 2 === 0) {
+      this.player.setAlpha(0.5);
+    } else {
+      this.player.setAlpha(1);
+    }
+
+    if (moving) {
+      this.walkAnimTimer += dt;
+      this.stepDustTimer -= dt;
+      if (this.stepDustTimer <= 0) {
+        this.stepDustTimer = 0.25;
+        this.spawnDustPuff(this.player.x - this.facing.x * 4, this.player.y + 2);
+      }
+    } else {
+      this.walkAnimTimer = 0;
+      this.stepDustTimer = 0.08;
+    }
+
+    applyCharacterWalkPose({
+      sprite: this.player,
+      shadow: this.playerShadow,
+      sheetKey: this.playerSheetKey,
+      facing: this.facing,
+      moving,
+      walkTimer: this.walkAnimTimer,
+      animTime: this.animTime,
+      baseSize: 44,
+      dashing: this.dashTimer > 0,
+      dashDirX: this.dashDir.x,
+      actionPunchTimer: this.actionPunchTimer,
+    });
+
+    // Dash afterimage ghost trail
+    if (this.dashTimer > 0) {
+      this.dashGhostTimer -= dt;
+      if (this.dashGhostTimer <= 0) {
+        this.dashGhostTimer = 0.045;
+        const ghost = this.add
+          .image(this.player.x, this.player.y, this.playerSheetKey, this.player.frame.name)
+          .setOrigin(0.5, this.player.originY)
+          .setFlipX(this.player.flipX)
+          .setDisplaySize(46, 42)
+          .setTint(0xffe8a3)
+          .setAlpha(0.45)
+          .setDepth(this.player.y - 2);
+        this.tweens.add({
+          targets: ghost,
+          alpha: 0,
+          duration: 180,
+          onComplete: () => ghost.destroy(),
+        });
+      }
+    }
+  }
+
+  private moveNpcToward(npc: AnimatedNpc, tx: number, ty: number, speed: number, dt: number): boolean {
+    const dx = tx - npc.sprite.x;
+    const dy = ty - npc.sprite.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 2.2) {
+      npc.sprite.setPosition(tx, ty);
+      return true;
+    }
+    const step = Math.min(dist, speed * dt);
+    const nx = npc.sprite.x + (dx / dist) * step;
+    const ny = npc.sprite.y + (dy / dist) * step;
+    npc.sprite.setPosition(nx, ny);
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      npc.facing = { x: Math.sign(dx) || 1, y: 0 };
+    } else {
+      npc.facing = { x: 0, y: Math.sign(dy) || 1 };
+    }
+    npc.walkTimer += dt;
+    npc.stepDustTimer -= dt;
+    if (npc.stepDustTimer <= 0) {
+      npc.stepDustTimer = 0.42;
+      this.spawnDustPuff(nx - npc.facing.x * 3, ny + 2);
+    }
+    return false;
+  }
+
+  private faceNpcTowardPlayer(npc: AnimatedNpc): void {
+    const dx = this.player.x - npc.sprite.x;
+    const dy = this.player.y - npc.sprite.y;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      npc.facing = { x: Math.sign(dx) || 1, y: 0 };
+    } else {
+      npc.facing = { x: 0, y: Math.sign(dy) || 1 };
+    }
+  }
+
+  private updateNpcs(dt: number): void {
+    // Allow nearby patrolling NPCs to strike up a brief silent chat bubble with each other
+    for (let i = 0; i < this.animatedNpcs.length; i++) {
+      for (let j = i + 1; j < this.animatedNpcs.length; j++) {
+        const a = this.animatedNpcs[i];
+        const b = this.animatedNpcs[j];
+        if (a.state === 'seated' || b.state === 'seated') continue;
+        if (a.greetCooldown <= 0 && b.greetCooldown <= 0) {
+          const dPair = Math.hypot(a.sprite.x - b.sprite.x, a.sprite.y - b.sprite.y);
+          if (dPair < 54) {
+            a.talkTimer = Math.max(a.talkTimer, 2.4);
+            b.talkTimer = Math.max(b.talkTimer, 2.4);
+            a.greetCooldown = 6.5;
+            b.greetCooldown = 6.5;
+          }
+        }
+      }
+    }
+
+    for (const npc of this.animatedNpcs) {
+      npc.greetCooldown = Math.max(0, npc.greetCooldown - dt);
+      npc.talkTimer = Math.max(0, npc.talkTimer - dt);
+      const isTalking = npc.talkTimer > 0;
+      const dist = Math.hypot(this.player.x - npc.sprite.x, this.player.y - npc.sprite.y);
+
+      if (npc.state === 'seated' && npc.activeSeatIndex !== undefined) {
+        const seat = this.worldSeats.find((s) => s.index === npc.activeSeatIndex);
+        if (seat) {
+          npc.sprite.setPosition(seat.x, seat.y).setDepth(seat.y + 6);
+          npc.shadow.setPosition(seat.x, seat.y + 4).setDepth(seat.y + 4);
+          applyCharacterSeatedPose({
+            sprite: npc.sprite,
+            shadow: npc.shadow,
+            sheetKey: npc.sheetKey,
+            seatFacing: seat.facing,
+            animTime: this.animTime,
+            phase: npc.phase,
+            baseSize: npc.baseW,
+            talking: isTalking,
+          });
+        }
+        npc.stateTimer -= dt;
+        if (npc.stateTimer <= 0) {
+          if (this.seatOccupiedBy.get(npc.activeSeatIndex) === npc.landmarkId) {
+            this.seatOccupiedBy.delete(npc.activeSeatIndex);
+          }
+          npc.activeSeatIndex = undefined;
+          npc.state = 'from_seat';
+          npc.waypoints = [...(npc.benchRouteFrom ?? [])];
+          npc.walkTimer = 0;
+        }
+        this.syncNpcTalkBubble(npc, isTalking);
+        continue;
+      }
+
+      if (npc.state === 'to_seat') {
+        const seatIdx = npc.benchSeatIndex;
+        const seat = seatIdx !== undefined ? this.worldSeats.find((s) => s.index === seatIdx) : undefined;
+        if (!seat || (this.seatOccupiedBy.has(seat.index) && this.seatOccupiedBy.get(seat.index) !== npc.landmarkId)) {
+          // Player took the seat — gracefully return to patrol area
+          npc.waypoints = [...(npc.benchRouteFrom ?? [])];
+          npc.state = npc.waypoints.length > 0 ? 'from_seat' : 'idle';
+          npc.stateTimer = 3.0;
+          this.syncNpcTalkBubble(npc, isTalking);
+          continue;
+        }
+        const wp = npc.waypoints[0];
+        if (wp) {
+          const reached = this.moveNpcToward(npc, wp.x, wp.y, 40, dt);
+          if (reached) npc.waypoints.shift();
+          npc.sprite.setDepth(npc.sprite.y);
+          npc.shadow.setPosition(npc.sprite.x, npc.sprite.y + 3).setDepth(npc.sprite.y - 1);
+          applyCharacterWalkPose({
+            sprite: npc.sprite,
+            shadow: npc.shadow,
+            sheetKey: npc.sheetKey,
+            facing: npc.facing,
+            moving: true,
+            walkTimer: npc.walkTimer,
+            animTime: this.animTime,
+            phase: npc.phase,
+            baseSize: npc.baseW,
+            talking: isTalking,
+          });
+        } else {
+          npc.activeSeatIndex = seat.index;
+          this.seatOccupiedBy.set(seat.index, npc.landmarkId);
+          npc.state = 'seated';
+          npc.stateTimer = Phaser.Math.FloatBetween(6, 9);
+          npc.walkTimer = 0;
+        }
+        this.syncNpcTalkBubble(npc, isTalking);
+        continue;
+      }
+
+      if (npc.state === 'from_seat') {
+        const wp = npc.waypoints[0];
+        if (wp) {
+          const reached = this.moveNpcToward(npc, wp.x, wp.y, 40, dt);
+          if (reached) npc.waypoints.shift();
+          npc.sprite.setDepth(npc.sprite.y);
+          npc.shadow.setPosition(npc.sprite.x, npc.sprite.y + 3).setDepth(npc.sprite.y - 1);
+          applyCharacterWalkPose({
+            sprite: npc.sprite,
+            shadow: npc.shadow,
+            sheetKey: npc.sheetKey,
+            facing: npc.facing,
+            moving: true,
+            walkTimer: npc.walkTimer,
+            animTime: this.animTime,
+            phase: npc.phase,
+            baseSize: npc.baseW,
+            talking: isTalking,
+          });
+        } else {
+          npc.state = 'idle';
+          npc.stateTimer = Phaser.Math.FloatBetween(3.5, 6.0);
+          npc.walkTimer = 0;
+        }
+        this.syncNpcTalkBubble(npc, isTalking);
+        continue;
+      }
+
+      // Pause patrol and turn to greet Chef whenever approached closely
+      const playerClose = dist < 58;
+      if (playerClose) {
+        if (npc.greetCooldown <= 0) {
+          npc.hopAnim = 0.28;
+          npc.talkTimer = Math.max(npc.talkTimer, 2.6);
+          npc.greetCooldown = 5.5;
+        }
+        this.faceNpcTowardPlayer(npc);
+        npc.walkTimer = 0;
+        applyCharacterWalkPose({
+          sprite: npc.sprite,
+          shadow: npc.shadow,
+          sheetKey: npc.sheetKey,
+          facing: npc.facing,
+          moving: false,
+          walkTimer: 0,
+          animTime: this.animTime,
+          phase: npc.phase,
+          baseSize: npc.baseW,
+          talking: npc.talkTimer > 0,
+        });
+      } else if (npc.state === 'walking') {
+        const reached = this.moveNpcToward(npc, npc.targetX, npc.targetY, 34, dt);
+        applyCharacterWalkPose({
+          sprite: npc.sprite,
+          shadow: npc.shadow,
+          sheetKey: npc.sheetKey,
+          facing: npc.facing,
+          moving: !reached,
+          walkTimer: npc.walkTimer,
+          animTime: this.animTime,
+          phase: npc.phase,
+          baseSize: npc.baseW,
+          talking: isTalking,
+        });
+        if (reached) {
+          npc.state = 'idle';
+          npc.stateTimer = Phaser.Math.FloatBetween(2.2, 4.4);
+          npc.walkTimer = 0;
+        }
+      } else {
+        npc.stateTimer -= dt;
+        npc.walkTimer = 0;
+        applyCharacterWalkPose({
+          sprite: npc.sprite,
+          shadow: npc.shadow,
+          sheetKey: npc.sheetKey,
+          facing: npc.facing,
+          moving: false,
+          walkTimer: 0,
+          animTime: this.animTime,
+          phase: npc.phase,
+          baseSize: npc.baseW,
+          talking: isTalking,
+        });
+        if (npc.stateTimer <= 0) {
+          const canTryBench =
+            npc.benchSeatIndex !== undefined &&
+            npc.benchRouteTo &&
+            !this.seatOccupiedBy.has(npc.benchSeatIndex) &&
+            Math.random() < 0.5;
+          if (canTryBench && npc.benchRouteTo) {
+            npc.state = 'to_seat';
+            npc.waypoints = [...npc.benchRouteTo];
+            npc.walkTimer = 0;
+          } else {
+            npc.targetX = Phaser.Math.FloatBetween(npc.patrolBounds.minX, npc.patrolBounds.maxX);
+            npc.targetY = Phaser.Math.FloatBetween(npc.patrolBounds.minY, npc.patrolBounds.maxY);
+            npc.state = 'walking';
+          }
+        }
+      }
+
+      if (npc.hopAnim > 0) {
+        npc.hopAnim = Math.max(0, npc.hopAnim - dt);
+        const hop = Math.sin((npc.hopAnim / 0.28) * Math.PI) * 0.08;
+        npc.sprite.setOrigin(0.5, 0.85 + hop);
+      }
+      npc.sprite.setDepth(npc.sprite.y);
+      npc.shadow.setPosition(npc.sprite.x, npc.sprite.y + 3).setDepth(npc.sprite.y - 1);
+      this.syncNpcTalkBubble(npc, npc.talkTimer > 0);
+    }
+  }
+
+  private syncNpcTalkBubble(npc: AnimatedNpc, show: boolean): void {
+    if (!show) {
+      npc.talkBubble.setVisible(false);
+      return;
+    }
+    const frame = Math.floor(this.animTime * 3.5 + npc.phase) % 3;
+    const bob = Math.sin(this.animTime * 5 + npc.phase) * 1.4;
+    npc.talkBubble
+      .setTexture(`fx_talk_${frame}`)
+      .setPosition(npc.sprite.x, npc.sprite.y - npc.baseH * 0.92 + bob)
+      .setDepth(npc.sprite.y + 60)
+      .setVisible(true);
+  }
+
+  private getTargetTile(): { tx: number; ty: number } {
+    return {
+      tx: Math.floor((this.player.x + this.facing.x * 16) / 16),
+      ty: Math.floor((this.player.y + this.facing.y * 16) / 16),
+    };
+  }
+
+  private updateTileCursor(): void {
+    this.tileCursor.clear();
+    if (this.zoneDef.id !== 'farm') return;
+    const slot = GameBus.gsm.state.equippedSlot;
+    if (slot === 'weapon') return;
+    const { tx, ty } = this.getTargetTile();
+    let cells = [{ tx, ty }];
+    if (slot === 'hoe') {
+      cells = GameBus.gsm.getHoeArea(tx, ty, this.facing.x, this.facing.y);
+    } else if (slot === 'watering_can') {
+      cells = GameBus.gsm.getWaterArea(tx, ty, this.facing.x, this.facing.y);
+    }
+
+    this.tileCursor.lineStyle(2, 0xffe066, 0.9);
+    for (const c of cells) {
+      if (GameBus.gsm.getPlot(c.tx, c.ty)) {
+        this.tileCursor.strokeRect(c.tx * 16 + 1, c.ty * 16 + 1, 14, 14);
+      }
+    }
+  }
+
+  private useEquippedAction(): void {
+    const slot = GameBus.gsm.state.equippedSlot;
+    const { tx, ty } = this.getTargetTile();
+
+    // Always allow harvesting a ready crop directly when pressing Use
+    if (this.zoneDef.id === 'farm') {
+      const plot = GameBus.gsm.getPlot(tx, ty) ?? GameBus.gsm.getPlot(Math.floor(this.player.x / 16), Math.floor(this.player.y / 16));
+      if (plot?.ready) {
+        const res = GameBus.gsm.harvestPlot(plot.tx, plot.ty);
+        if (res.ok) {
+          GameBus.audio.play('harvest');
+          this.spawnBurst(plot.tx * 16 + 8, plot.ty * 16 + 6, 0xffe484, 7, 16);
+          GameBus.toast(res.message);
+          this.floatingText(plot.tx * 16 + 8, plot.ty * 16, `+1 ${ITEMS[res.cropId!].name}`, '#ffe89c');
+        }
+        return;
+      }
+    }
+
+    if (slot === 'weapon' || this.zoneDef.id === 'forest' || this.zoneDef.id === 'river') {
+      if (slot === 'weapon' || this.enemies.length > 0) {
+        this.performSlash();
+        if (slot === 'weapon') return;
+      }
+    }
+
+    if (this.zoneDef.id === 'farm') {
+      if (slot === 'hoe') {
+        const res = GameBus.gsm.tillTiles(tx, ty, this.facing.x, this.facing.y);
+        if (res.ok) {
+          GameBus.audio.play('till');
+          this.spawnBurst(tx * 16 + 8, ty * 16 + 8, 0x8f5b2e, 6, 12);
+          this.floatingText(tx * 16 + 8, ty * 16, 'Tilled', '#f7d794');
+        } else {
+          if (!this.tryHitNearbyNode()) {
+            GameBus.toast(res.message);
+          }
+        }
+        return;
+      }
+      if (slot === 'watering_can') {
+        const res = GameBus.gsm.waterTiles(tx, ty, this.facing.x, this.facing.y);
+        if (res.ok) {
+          GameBus.audio.play('water');
+          this.spawnBurst(tx * 16 + 8, ty * 16 + 8, 0x8ad8ff, 6, 14);
+          this.floatingText(tx * 16 + 8, ty * 16, 'Watered', '#9fe6ff');
+        } else {
+          GameBus.toast(res.message);
+        }
+        return;
+      }
+      if (slot === 'seed') {
+        const res = GameBus.gsm.plantSeed(tx, ty);
+        if (res.ok) {
+          GameBus.audio.play('till');
+          this.spawnBurst(tx * 16 + 8, ty * 16 + 8, 0xa8e07c, 5, 10);
+          this.floatingText(tx * 16 + 8, ty * 16, res.message, '#b8f7a6');
+        } else {
+          GameBus.toast(res.message);
+        }
+        return;
+      }
+    }
+
+    this.performSlash();
+  }
+
+  private performSlash(): void {
+    if (this.attackCooldown > 0) return;
+    this.attackCooldown = 0.28;
+    GameBus.audio.play('swing');
+
+    const reach = GameBus.gsm.state.upgrades.weapon >= 2 ? 28 : 24;
+    const sx = this.player.x + this.facing.x * reach;
+    const sy = this.player.y + this.facing.y * reach;
+
+    const slash = this.add
+      .image(sx, sy - 10, 'fx_slash')
+      .setDisplaySize(GameBus.gsm.state.upgrades.weapon >= 2 ? 38 : 30, 30)
+      .setDepth(this.player.y + 40);
+    slash.setRotation(Math.atan2(this.facing.y, this.facing.x));
+    this.tweens.add({
+      targets: slash,
+      alpha: 0,
+      scaleX: slash.scaleX * 1.2,
+      scaleY: slash.scaleY * 1.2,
+      duration: 140,
+      onComplete: () => slash.destroy(),
+    });
+
+    // Hit enemies
+    const dmgBase = getWeaponDamage(GameBus.gsm.state.upgrades.weapon);
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (Math.hypot(e.sprite.x - sx, e.sprite.y - sy) <= 32) {
+        const isCrit = GameBus.gsm.state.upgrades.weapon >= 3 && Math.random() < 0.35;
+        const dmg = isCrit ? Math.round(dmgBase * 1.5) : dmgBase;
+        e.hp -= dmg;
+        e.hitFlash = 0.16;
+        const pushAngle = Math.atan2(e.sprite.y - this.player.y, e.sprite.x - this.player.x);
+        e.vx = Math.cos(pushAngle) * 140;
+        e.vy = Math.sin(pushAngle) * 140;
+        GameBus.audio.play('hit');
+        this.spawnBurst(e.sprite.x, e.sprite.y - 12, isCrit ? 0xffe066 : 0xffdfc4, 6, 18);
+        this.cameras.main.shake(75, 0.0028);
+        this.floatingText(e.sprite.x, e.sprite.y - e.baseSize * 0.8, isCrit ? `Crit ${dmg}` : `-${dmg}`, isCrit ? '#ffe066' : '#ffffff');
+        e.hpBar.setVisible(true);
+        e.hpBar.setDisplaySize(Math.max(0, (e.hp / e.maxHp) * 24), 3);
+
+        if (e.hp <= 0) {
+          const drops = GameBus.gsm.recordEnemyDefeat(e.species);
+          const names = drops.map((d) => ITEMS[d].name).join(', ');
+          this.spawnBurst(e.sprite.x, e.sprite.y - 10, 0xffe89c, 9, 24);
+          GameBus.toast(`Hunted ${e.species.replace('_', ' ')} — got ${names}`);
+          this.floatingText(e.sprite.x, e.sprite.y - e.baseSize * 0.9, `+${names}`, '#ffe89c');
+          e.sprite.destroy();
+          e.shadow.destroy();
+          e.hpBar.destroy();
+          e.telegraphLine?.destroy();
+          this.enemies.splice(i, 1);
+          GameBus.audio.play('coin');
+        }
+      }
+    }
+
+    this.tryHitNearbyNode();
+  }
+
+  private tryHitNearbyNode(): boolean {
+    const px = this.player.x + this.facing.x * 16;
+    const py = this.player.y + this.facing.y * 16;
+    for (let i = this.nodes.length - 1; i >= 0; i--) {
+      const n = this.nodes[i];
+      if (n.depleted) continue;
+      if (Math.hypot(n.x - px, n.y - py) <= (n.kind === 'tree' || n.kind === 'banana_tree' || n.kind === 'fruit_tree' ? 36 : 28)) {
+        if (n.kind === 'forage' || n.kind === 'banana_tree' || n.kind === 'fruit_tree') {
+          this.collectNode(i);
+          return true;
+        }
+        n.hitCount += 1;
+        GameBus.audio.play(n.kind === 'tree' ? 'chop' : 'hit');
+        this.spawnBurst(
+          n.x,
+          n.y - (n.kind === 'tree' ? 20 : 8),
+          n.kind === 'tree' ? 0x8dc262 : 0xe8d0a0,
+          n.kind === 'tree' ? 7 : 5,
+          16
+        );
+        this.cameras.main.shake(65, n.kind === 'tree' ? 0.003 : 0.0022);
+        this.tweens.add({
+          targets: n.sprite,
+          x: n.x + (n.kind === 'tree' ? 4 : 3),
+          yoyo: true,
+          duration: 60,
+        });
+        if (n.hitCount >= n.maxHits) {
+          this.collectNode(i);
+        } else {
+          this.floatingText(
+            n.x,
+            n.y - (n.kind === 'tree' ? 46 : 18),
+            n.kind === 'tree' ? `Chop ${n.hitCount}/${n.maxHits}` : 'Hit again',
+            '#ffe89c'
+          );
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private collectNode(idx: number): void {
+    const n = this.nodes[idx];
+    if (!n || n.depleted) return;
+
+    if (n.kind === 'tree') {
+      const res = GameBus.gsm.chopHardwoodTree(n.id);
+      if (!res.ok) {
+        GameBus.toast(res.message);
+        return;
+      }
+      n.depleted = true;
+      if (n.solidRect) {
+        const si = this.solidRects.indexOf(n.solidRect);
+        if (si !== -1) this.solidRects.splice(si, 1);
+      }
+      // Remove old tree sprite from wind sway so topple tween runs cleanly
+      const swIdx = this.swayingProps.findIndex((s) => s.img === n.sprite);
+      if (swIdx !== -1) this.swayingProps.splice(swIdx, 1);
+
+      const fallingTree = n.sprite;
+      const stump = this.add
+        .image(n.x, n.y, 'nature_tree_stump')
+        .setOrigin(0.5, 0.92)
+        .setDisplaySize(30, 26)
+        .setDepth(n.y - 1);
+      n.sprite = stump;
+      n.shadow.setDisplaySize(22, 7);
+
+      const fallDir = this.player.x <= n.x ? 1 : -1;
+      fallingTree.setDepth(n.y + 40);
+      this.tweens.add({
+        targets: fallingTree,
+        rotation: fallDir * 1.4,
+        x: n.x + fallDir * 16,
+        alpha: 0,
+        duration: 420,
+        ease: 'Quad.easeIn',
+        onComplete: () => {
+          fallingTree.destroy();
+          this.spawnBurst(n.x + fallDir * 18, n.y - 6, 0xbfa37c, 9, 18);
+        },
+      });
+      GameBus.audio.play('harvest');
+      this.spawnBurst(n.x, n.y - 18, 0xc7e892, 10, 20);
+      GameBus.toast(res.message);
+      this.floatingText(n.x, n.y - 42, `+${res.qty} Hardwood`, '#ffe89c');
+      return;
+    }
+
+    if (n.kind === 'banana_tree') {
+      const res = GameBus.gsm.harvestBananaTree(n.id);
+      if (!res.ok) {
+        GameBus.toast(res.message);
+        return;
+      }
+      n.depleted = true;
+      n.sprite.setTexture('nature_tree_banana_empty');
+      this.tweens.add({
+        targets: n.sprite,
+        x: n.x + 3,
+        yoyo: true,
+        repeat: 1,
+        duration: 60,
+      });
+      GameBus.audio.play('harvest');
+      this.spawnBurst(n.x, n.y - 30, 0xffe066, 9, 18);
+      GameBus.toast(res.message);
+      this.floatingText(n.x, n.y - 48, `+${res.qty} Saba Banana`, '#ffe588');
+      return;
+    }
+
+    if (n.kind === 'fruit_tree') {
+      const kind = n.itemId === 'tamarind' ? 'tamarind' : 'coconut';
+      const res = GameBus.gsm.harvestFruitTree(n.id, kind);
+      if (!res.ok) {
+        GameBus.toast(res.message);
+        return;
+      }
+      n.depleted = true;
+      n.sprite.setTexture(kind === 'tamarind' ? 'nature_tree_tamarind_empty' : 'nature_tree_coconut_empty');
+      this.tweens.add({
+        targets: n.sprite,
+        x: n.x + 3,
+        yoyo: true,
+        repeat: 1,
+        duration: 60,
+      });
+      GameBus.audio.play('harvest');
+      this.spawnBurst(n.x, n.y - 32, kind === 'tamarind' ? 0xd99e46 : 0xeef5d8, 9, 18);
+      GameBus.toast(res.message);
+      this.floatingText(
+        n.x,
+        n.y - 50,
+        kind === 'tamarind' ? `+${res.qty} Sampalok` : `+${res.qty} Coconut`,
+        '#ffe588'
+      );
+      return;
+    }
+
+    if (n.kind === 'forage') {
+      const isRainy = GameBus.gsm.state.weather === 'rainy';
+      const qty = n.itemId === 'kabute' && isRainy ? 2 : 1;
+      if (GameBus.gsm.collectForage(n.id, n.itemId, qty)) {
+        GameBus.audio.play('harvest');
+        this.spawnBurst(n.x, n.y - 6, 0xc7f0a8, 7, 16);
+        const rainNote = n.itemId === 'kabute' && isRainy ? ' (Rain-fresh Kabute!)' : '';
+        GameBus.toast(`Foraged ${qty}× ${ITEMS[n.itemId].name}${rainNote}`);
+        this.floatingText(n.x, n.y - 16, `+${qty} ${ITEMS[n.itemId].name}`, '#b8f7a6');
+      }
+    } else {
+      if (!GameBus.gsm.collectScavenge(n.id, n.itemId, 2)) {
+        GameBus.toast('Too tired to gather materials.');
+        return;
+      }
+      GameBus.audio.play('harvest');
+      this.spawnBurst(n.x, n.y - 8, 0xffe09c, 8, 18);
+      GameBus.toast(`Gathered 2× ${ITEMS[n.itemId].name}`);
+      this.floatingText(n.x, n.y - 16, `+2 ${ITEMS[n.itemId].name}`, '#ffe89c');
+    }
+    n.sprite.destroy();
+    n.shadow.destroy();
+    this.nodes.splice(idx, 1);
+  }
+
+  private updateAnimals(dt: number): void {
+    const worldH = this.zoneDef.rows * 16;
+    const worldW = this.zoneDef.cols * 16;
+
+    for (const a of this.animalEntities) {
+      const housingKind = a.data.species === 'chicken' ? 'coop' : 'barn';
+      const home =
+        GameBus.gsm.state.buildings.find((b) => b.id === a.data.homeBuildingId) ??
+        GameBus.gsm.state.buildings.find((b) => b.kind === housingKind);
+      const hDef = home ? FARM_BUILDINGS[home.kind] : null;
+      const minX = home && hDef ? Math.max(48, (home.tx - 0.5) * 16 + 10) : 30 * 16;
+      const maxX = home && hDef ? Math.min(worldW - 48, (home.tx + hDef.tileW + 0.5) * 16 - 10) : 36 * 16;
+      const minY = home && hDef ? (home.ty + hDef.tileH) * 16 + 6 : 10 * 16;
+      const maxY = home && hDef ? Math.min(worldH - 48, (home.ty + hDef.tileH + 3) * 16 - 6) : 13 * 16;
+
+      a.moveTimer -= dt * 1000;
+      if (a.moveTimer <= 0) {
+        a.moveTimer = Phaser.Math.Between(1400, 3200);
+        if (Math.random() < 0.45) {
+          a.dirX = 0;
+          a.dirY = 0;
+        } else {
+          const ang = Math.random() * Math.PI * 2;
+          a.dirX = Math.cos(ang);
+          a.dirY = Math.sin(ang);
+        }
+      }
+      const nx = Phaser.Math.Clamp(a.data.x + a.dirX * 18 * dt, minX, maxX);
+      const ny = Phaser.Math.Clamp(a.data.y + a.dirY * 18 * dt, minY, maxY);
+      a.data.x = nx;
+      a.data.y = ny;
+
+      const moving = Math.hypot(a.dirX, a.dirY) > 0.1;
+      let hopY = 0;
+      let rot = 0;
+      let sx = 1;
+      let sy = 1;
+      let frame = 0;
+
+      if (moving) {
+        frame = Math.floor(this.animTime * 9 + a.phase * 2) % 5;
+        const wave = Math.sin(this.animTime * 10 + a.phase);
+        hopY = Math.abs(wave) * (a.data.species === 'chicken' ? 1.8 : 1.1);
+        sx = 1 + Math.cos(this.animTime * 18 + a.phase) * 0.03;
+        sy = 1 - Math.cos(this.animTime * 18 + a.phase) * 0.03;
+      } else {
+        const breath = Math.sin(this.animTime * 3.6 + a.phase);
+        sx = 1 + breath * 0.028;
+        sy = 1 - breath * 0.028;
+        a.peckTimer -= dt * 1000;
+        if (a.peckTimer <= 0) {
+          a.peckTimer = Phaser.Math.Between(2400, 4800);
+          a.peckAnim = 0.54;
+        }
+        if (a.peckAnim > 0) {
+          a.peckAnim = Math.max(0, a.peckAnim - dt);
+          const p = 1 - a.peckAnim / 0.54;
+          frame = 6 + Math.min(2, Math.floor(p * 3));
+        } else if (a.data.produceReady && Math.sin(this.animTime * 4.5 + a.phase) > 0.45) {
+          frame = 9;
+          hopY = 2.5;
+        } else {
+          const blink = (this.animTime + a.phase) % 3.4 > 3.22;
+          frame = blink ? 5 : 0;
+        }
+      }
+
+      a.sprite.setFrame(frame);
+      a.sprite.setPosition(nx, ny - hopY).setDepth(ny);
+      a.sprite.setDisplaySize(a.baseSize * sx, a.baseSize * sy);
+      a.sprite.setRotation(rot);
+      if (Math.abs(a.dirX) > 0.1) a.sprite.setFlipX(a.dirX < 0);
+      const shW = a.data.species === 'chicken' ? 14 : 24;
+      const shH = a.data.species === 'chicken' ? 5 : 8;
+      a.shadow.setPosition(nx, ny + 3).setDisplaySize(shW - hopY * 0.7, shH).setDepth(ny - 1);
+
+      const playerDist = Math.hypot(this.player.x - nx, this.player.y - ny);
+      let pipKey: string | null = null;
+      let pipSize = 12;
+      if (a.data.produceReady) {
+        pipKey = a.data.species === 'chicken' ? 'item_egg' : 'item_milk';
+      } else if (GameBus.gsm.canHarvestAnimalMeat(a.data)) {
+        pipKey = 'fx_sparkle';
+        pipSize = 9;
+      } else if (!a.data.fedToday && playerDist < 130) {
+        pipKey = 'fx_feed_pip';
+        pipSize = 11;
+      }
+
+      if (pipKey) {
+        const bob = Math.sin(this.animTime * 4.8 + a.phase) * 1.5;
+        a.badgeIcon
+          .setTexture(pipKey)
+          .setDisplaySize(pipSize, pipSize)
+          .setPosition(nx, ny - a.baseSize * 0.92 - hopY * 0.5 + bob)
+          .setDepth(ny + 50)
+          .setVisible(true);
+      } else {
+        a.badgeIcon.setVisible(false);
+      }
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    const worldW = this.zoneDef.cols * 16;
+    const worldH = this.zoneDef.rows * 16;
+    const maxY = this.zoneDef.id === 'river' ? 21 * 16 - 6 : worldH - 40;
+
+    for (const e of this.enemies) {
+      if (e.hitFlash > 0) {
+        e.hitFlash -= dt;
+        e.sprite.setTint(0xff6b6b);
+      } else {
+        e.sprite.clearTint();
+      }
+
+      const dx = this.player.x - e.sprite.x;
+      const dy = this.player.y - e.sprite.y;
+      const dist = Math.hypot(dx, dy);
+      e.stateTimer -= dt * 1000;
+
+      if (e.state === 'patrol') {
+        if (dist < 85 && e.species !== 'jungle_fowl') {
+          e.state = 'telegraph';
+          e.stateTimer = e.species === 'wild_boar' ? 650 : 450;
+          e.targetX = this.player.x;
+          e.targetY = this.player.y;
+          e.vx = 0;
+          e.vy = 0;
+          if (e.species === 'wild_boar') {
+            const ang = Math.atan2(dy, dx);
+            e.telegraphLine = this.add
+              .rectangle(e.sprite.x, e.sprite.y, 70, 6, 0xff4444, 0.55)
+              .setOrigin(0, 0.5)
+              .setRotation(ang)
+              .setDepth(2);
+          }
+        } else if (dist < 70 && e.species === 'jungle_fowl') {
+          // Fowl darts playfully away from chef
+          const ang = Math.atan2(-dy, -dx);
+          e.vx = Math.cos(ang) * 56;
+          e.vy = Math.sin(ang) * 56;
+        } else if (e.stateTimer <= 0) {
+          e.stateTimer = Phaser.Math.Between(1200, 2400);
+          const ang = Math.random() * Math.PI * 2;
+          e.vx = Math.cos(ang) * 20;
+          e.vy = Math.sin(ang) * 20;
+        }
+      } else if (e.state === 'telegraph') {
+        if (e.stateTimer <= 0) {
+          e.telegraphLine?.destroy();
+          e.telegraphLine = undefined;
+          const ang = Math.atan2(e.targetY - e.sprite.y, e.targetX - e.sprite.x);
+          const spd = e.species === 'wild_boar' ? 148 : 88;
+          e.vx = Math.cos(ang) * spd;
+          e.vy = Math.sin(ang) * spd;
+          e.state = 'charge';
+          e.stateTimer = e.species === 'wild_boar' ? 480 : 380;
+          this.spawnDustPuff(e.sprite.x, e.sprite.y + 2, 0xd4b88c);
+        }
+      } else if (e.state === 'charge') {
+        if (e.stateTimer <= 0) {
+          e.vx = 0;
+          e.vy = 0;
+          e.state = 'cooldown';
+          e.stateTimer = 900;
+        }
+      } else if (e.state === 'cooldown') {
+        e.vx *= 0.85;
+        e.vy *= 0.85;
+        if (e.stateTimer <= 0) e.state = 'patrol';
+      }
+
+      // Apply velocity gently within dynamic map limits (keeping River Crabs off water!)
+      const nx = Phaser.Math.Clamp(e.sprite.x + e.vx * dt, 24, worldW - 24);
+      const ny = Phaser.Math.Clamp(e.sprite.y + e.vy * dt, 32, maxY);
+      const speed = Math.hypot(e.vx, e.vy);
+
+      // 10-frame species sprite sheet animation (0..4 patrol/move, 5..7 telegraph, 8..9 charge)
+      let frame = 0;
+      let sx = 1;
+      let sy = 1;
+      let rot = 0;
+      let shakeX = 0;
+      let originY = 0.85;
+
+      if (e.state === 'telegraph') {
+        frame = 5 + (Math.floor(this.animTime * 7 + e.phase) % 3);
+        shakeX = Math.sin(this.animTime * 48) * 1.4;
+        sx = 1.08;
+        sy = 0.92;
+      } else if (e.state === 'charge') {
+        frame = 8 + (Math.floor(this.animTime * 11 + e.phase) % 2);
+        sx = 1.08;
+        sy = 0.93;
+        originY = 0.85 + Math.abs(Math.sin(this.animTime * 18)) * 0.1;
+      } else if (speed > 6) {
+        if (e.species === 'jungle_fowl') {
+          frame = Math.floor(this.animTime * 12 + e.phase) % 5;
+          originY = 0.85 + Math.abs(Math.sin(this.animTime * 14 + e.phase)) * 0.14;
+        } else if (e.species === 'river_crab') {
+          frame = Math.floor(this.animTime * 10 + e.phase) % 5;
+          rot = Math.sin(this.animTime * 12 + e.phase) * 0.05;
+        } else {
+          frame = Math.floor(this.animTime * 9 + e.phase) % 5;
+          originY = 0.85 + Math.abs(Math.sin(this.animTime * 10 + e.phase)) * 0.06;
+        }
+      } else {
+        // Gentle idle breathing + occasional alert/scuttle frame 0..1 on crabs
+        if (e.species === 'river_crab') {
+          frame = Math.floor(this.animTime * 3.5 + e.phase) % 5;
+        } else {
+          const blink = (this.animTime + e.phase) % 3.2 > 3.0;
+          frame = blink ? 5 : 0;
+        }
+        const b = Math.sin(this.animTime * 4 + e.phase);
+        sx = 1 + b * 0.03;
+        sy = 1 - b * 0.03;
+      }
+
+      e.sprite.setFrame(frame);
+      e.sprite.setOrigin(0.5, originY);
+      e.sprite.setPosition(nx + shakeX, ny).setDepth(ny);
+      e.sprite.setDisplaySize(e.baseSize * sx, e.baseSize * sy);
+      e.sprite.setRotation(rot);
+      if (Math.abs(e.vx) > 2 && e.species !== 'river_crab') e.sprite.setFlipX(e.vx < 0);
+      e.shadow.setPosition(nx, ny + 3).setDepth(ny - 1);
+      e.hpBar.setPosition(nx, ny - e.baseSize * 0.72).setDepth(ny + 20);
+
+      // Friction for knockback in patrol
+      if (e.state === 'patrol') {
+        e.vx *= 0.96;
+        e.vy *= 0.96;
+      }
+
+      // Contact damage to player
+      if (dist < 18 && this.invulnTimer <= 0 && e.species !== 'jungle_fowl') {
+        const dmg = e.species === 'wild_boar' ? 16 : 10;
+        this.invulnTimer = 1.0;
+        const fainted = GameBus.gsm.damagePlayer(dmg);
+        GameBus.audio.play('hit');
+        this.cameras.main.shake(120, 0.005);
+        this.floatingText(this.player.x, this.player.y - 38, `-${dmg} HP`, '#ff8a8a');
+        if (fainted) {
+          GameBus.toast('You fainted! Resting safely back at the Farmyard.');
+          GameBus.gsm.state.hp = Math.round(GameBus.gsm.state.maxHp * 0.7);
+          GameBus.gsm.state.stamina = Math.max(25, Math.round(GameBus.gsm.state.stamina * 0.7));
+          this.warpTo('farm', 16, 16);
+          return;
+        }
+      }
+    }
+  }
+
+  private checkPortals(): void {
+    const ptx = this.player.x / 16;
+    const pty = this.player.y / 16;
+    for (const pt of this.zoneDef.portals) {
+      if (ptx >= pt.tx - 0.1 && ptx <= pt.tx + pt.w + 0.1 && pty >= pt.ty - 0.1 && pty <= pt.ty + pt.h + 0.1) {
+        this.warpTo(pt.toZone, pt.spawnTx, pt.spawnTy);
+        return;
+      }
+    }
+  }
+
+  private warpTo(zone: ZoneId, spawnTx: number, spawnTy: number): void {
+    if (this.transitionLock) return;
+    this.transitionLock = true;
+    this.cameras.main.fadeOut(160, 32, 18, 10);
+    this.cameras.main.once('camerafadeoutcomplete', () => {
+      GameBus.gsm.setZone(zone);
+      this.scene.restart({ zone, spawnTx, spawnTy });
+    });
+  }
+
+  private updatePrompt(): void {
+    if (this.playerSeatedSeat) {
+      this.interactPointer.setVisible(false);
+      this.activePromptAction = () => this.standFromSeat();
+      GameBus.setPrompt({ key: 'E', text: 'Stand up' });
+      return;
+    }
+
+    let bestDist = 42;
+    let promptText: string | null = null;
+    let action: (() => void) | null = null;
+    let pointerTarget: { x: number; y: number } | null = null;
+
+    // 1. Check nearby ready crops
+    if (this.zoneDef.id === 'farm') {
+      const plot = GameBus.gsm.getPlot(Math.floor(this.player.x / 16), Math.floor(this.player.y / 16));
+      if (plot?.ready && plot.cropId) {
+        promptText = `Harvest ${ITEMS[plot.cropId].name}`;
+        pointerTarget = { x: plot.tx * 16 + 8, y: plot.ty * 16 - 4 };
+        action = () => {
+          const res = GameBus.gsm.harvestPlot(plot.tx, plot.ty);
+          if (res.ok) {
+            GameBus.audio.play('harvest');
+            this.spawnBurst(plot.tx * 16 + 8, plot.ty * 16 + 6, 0xffe484, 7, 16);
+            GameBus.toast(res.message);
+          }
+        };
+        bestDist = 0;
+      }
+    }
+
+    // 2. Check nearby livestock
+    for (const a of this.animalEntities) {
+      const d = Math.hypot(a.data.x - this.player.x, a.data.y - this.player.y);
+      if (d < bestDist) {
+        bestDist = d;
+        promptText = `${a.data.name} (${a.data.species})`;
+        pointerTarget = { x: a.data.x, y: a.data.y - a.baseSize - 4 };
+        action = () => GameBus.onOpenModal?.('animal', a.data.id);
+      }
+    }
+
+    // 3. Check nearby forage/scavenge/tree nodes
+    for (let i = 0; i < this.nodes.length; i++) {
+      const n = this.nodes[i];
+      if (n.depleted) continue;
+      const d = Math.hypot(n.x - this.player.x, n.y - this.player.y);
+      const radius = n.kind === 'tree' || n.kind === 'banana_tree' || n.kind === 'fruit_tree' ? 48 : bestDist;
+      if (d < radius && d < bestDist + 10) {
+        bestDist = d;
+        promptText = n.label;
+        const pOff =
+          n.kind === 'tree'
+            ? 72
+            : n.kind === 'fruit_tree'
+              ? 70
+              : n.kind === 'banana_tree'
+                ? 66
+                : n.kind === 'scavenge'
+                  ? 38
+                  : 24;
+        pointerTarget = { x: n.x, y: n.y - pOff };
+        action =
+          n.kind === 'tree'
+            ? () => {
+                this.facing = Math.abs(n.x - this.player.x) > Math.abs(n.y - this.player.y)
+                  ? { x: Math.sign(n.x - this.player.x) || 1, y: 0 }
+                  : { x: 0, y: Math.sign(n.y - this.player.y) || -1 };
+                this.tryHitNearbyNode();
+              }
+            : () => this.collectNode(i);
+      }
+    }
+
+    // 4. Check landmarks (using live sprite position for moving/seated NPCs)
+    for (const lm of this.zoneDef.landmarks) {
+      const liveNpc = lm.spriteKey.startsWith('npc_')
+        ? this.animatedNpcs.find((n) => n.landmarkId === lm.id)
+        : undefined;
+      const lx = liveNpc ? liveNpc.sprite.x : lm.tx * 16 + 8;
+      const ly = liveNpc ? liveNpc.sprite.y : lm.ty * 16 + 16;
+      const d = Math.hypot(lx - this.player.x, ly - this.player.y);
+      const radius = lm.solid ? 58 : 40;
+      if (d < radius && d < bestDist + 24) {
+        bestDist = d;
+        promptText = lm.label;
+        pointerTarget = { x: lx, y: ly - (lm.spriteKey.startsWith('npc_') ? 44 : 28) };
+        action = () => this.triggerLandmark(lm.interactType);
+      }
+    }
+
+    // 5. Check player-placed Farm Buildings
+    if (this.zoneDef.id === 'farm') {
+      for (const b of GameBus.gsm.state.buildings) {
+        const def = FARM_BUILDINGS[b.kind];
+        const bx = (b.tx + def.tileW / 2) * 16;
+        const by = (b.ty + def.tileH) * 16 + 4;
+        const d = Math.hypot(bx - this.player.x, by - this.player.y);
+        if (d < 48 && d < bestDist + 20) {
+          bestDist = d;
+          pointerTarget = { x: bx, y: by - def.displayH * 0.85 };
+          promptText =
+            b.kind === 'coop'
+              ? 'Manage Chicken Coop'
+              : b.kind === 'barn'
+                ? 'Manage Pig & Goat Barn'
+                : b.kind === 'well'
+                  ? 'Refill Watering Can'
+                  : 'Culinary Prep Shed (Bonuses)';
+          action = () => this.triggerLandmark(b.kind);
+        }
+      }
+    }
+
+    // 6. Check unoccupied outdoor bench seats
+    let seatBest = 36;
+    let closestSeat: WorldSeat | null = null;
+    for (const seat of this.worldSeats) {
+      if (this.seatOccupiedBy.has(seat.index)) continue;
+      const d = Math.hypot(seat.x - this.player.x, seat.y - this.player.y);
+      if (d < seatBest && d < bestDist) {
+        seatBest = d;
+        closestSeat = seat;
+      }
+    }
+    if (closestSeat) {
+      promptText = closestSeat.label;
+      pointerTarget = { x: closestSeat.x, y: closestSeat.y - 26 };
+      action = () => this.sitOnSeat(closestSeat!);
+    }
+
+    if (pointerTarget) {
+      this.interactPointer
+        .setPosition(pointerTarget.x, pointerTarget.y + Math.sin(this.animTime * 6) * 2.5)
+        .setVisible(true);
+    } else {
+      this.interactPointer.setVisible(false);
+    }
+
+    this.activePromptAction = action;
+    GameBus.setPrompt(promptText ? { key: 'E', text: promptText } : null);
+  }
+
+  private tryInteract(): void {
+    if (this.activePromptAction) {
+      this.activePromptAction();
+    } else {
+      this.useEquippedAction();
+    }
+  }
+
+  private triggerLandmark(type: string): void {
+    GameBus.audio.play('click');
+    const markTalk = (landmarkId: string) => {
+      const npc = this.animatedNpcs.find((n) => n.landmarkId === landmarkId);
+      if (npc) npc.talkTimer = Math.max(npc.talkTimer, 4.0);
+    };
+    switch (type) {
+      case 'well':
+        GameBus.gsm.refillWateringCan();
+        GameBus.audio.play('water');
+        GameBus.toast(`Watering can refilled (${GameBus.gsm.state.waterLevel}/${GameBus.gsm.state.maxWaterLevel})`);
+        break;
+      case 'eatery':
+        GameBus.onOpenModal?.('menu_board');
+        break;
+      case 'coop':
+      case 'barn':
+        GameBus.onOpenModal?.('coop_overview');
+        break;
+      case 'prep_shed':
+        GameBus.onOpenModal?.('prep_shed');
+        break;
+      case 'bed':
+        GameBus.onOpenModal?.('confirm_sleep');
+        break;
+      case 'market':
+        markTalk('npc_vendor');
+        GameBus.onOpenModal?.('market');
+        break;
+      case 'blacksmith':
+        markTalk('npc_blacksmith');
+        GameBus.onOpenModal?.('blacksmith');
+        break;
+      case 'notice_board':
+        GameBus.onOpenModal?.('notice_board');
+        break;
+      case 'npc_mayor':
+        markTalk('npc_mayor');
+        GameBus.onOpenModal?.('npc_dialogue', 'mayor');
+        break;
+      case 'npc_critic':
+        markTalk('npc_critic');
+        GameBus.onOpenModal?.('npc_dialogue', 'critic');
+        break;
+      case 'npc_grandma':
+        markTalk('npc_grandma');
+        GameBus.onOpenModal?.('npc_dialogue', 'grandma');
+        break;
+      case 'npc_driver':
+        markTalk('npc_driver');
+        GameBus.onOpenModal?.('npc_dialogue', 'driver');
+        break;
+      case 'npc_fisherman':
+        markTalk('npc_fisherman');
+        GameBus.onOpenModal?.('npc_dialogue', 'fisherman');
+        break;
+    }
+  }
+
+  private floatingText(x: number, y: number, text: string, color: string): void {
+    const t = this.add
+      .text(x, y, text, {
+        fontFamily: 'Pixelify Sans, sans-serif',
+        fontSize: '10px',
+        color,
+        stroke: '#26140c',
+        strokeThickness: 3,
+        resolution: 2,
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(10001);
+    this.tweens.add({
+      targets: t,
+      y: y - 20,
+      alpha: 0,
+      duration: 900,
+      onComplete: () => t.destroy(),
+    });
+  }
+}

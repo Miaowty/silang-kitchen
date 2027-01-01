@@ -1,0 +1,266 @@
+import { resolveUiIcon } from '../assets/UiIconCache';
+import { ITEMS } from '../data/items';
+import { UPGRADE_TRACK_META } from '../data/upgrades';
+import { ZONES } from '../data/zones';
+import { GameBus } from '../game/GameBus';
+
+export class HudController {
+  private topHud = document.getElementById('hud-top')!;
+  private objEl = document.getElementById('hud-objective')!;
+  private objText = document.getElementById('hud-objective-text')!;
+  private hotbar = document.getElementById('hud-hotbar')!;
+  private serviceHud = document.getElementById('hud-service')!;
+  private buildBanner = document.getElementById('hud-build-banner')!;
+  private buildTitle = document.getElementById('build-banner-title')!;
+  private buildHint = document.getElementById('build-banner-hint')!;
+  private buildConfirmBtn = document.getElementById('btn-confirm-build') as HTMLButtonElement;
+  private promptEl = document.getElementById('hud-prompt')!;
+  private promptKey = document.getElementById('hud-prompt-key')!;
+  private promptText = document.getElementById('hud-prompt-text')!;
+  private toastRegion = document.getElementById('toast-region')!;
+  private touchControls = document.getElementById('touch-controls')!;
+  private inBuildMode = false;
+
+  constructor() {
+    this.bindButtons();
+    this.bindJoystick();
+    GameBus.gsm.subscribe(() => this.refresh());
+    GameBus.onToast = (msg) => this.showToast(msg);
+    GameBus.onPrompt = (p) => this.showPrompt(p);
+    GameBus.onServiceHud = (data) => this.updateServiceBanner(data);
+    GameBus.onBuildModeChanged = (status) => this.updateBuildBanner(status);
+    window.addEventListener('resize', () => this.syncTouchVisibility());
+  }
+
+  public setMode(mode: 'title' | 'world' | 'service'): void {
+    const inGame = mode !== 'title';
+    this.topHud.hidden = !inGame;
+    this.objEl.hidden = mode !== 'world' || this.inBuildMode;
+    this.hotbar.hidden = mode !== 'world' || this.inBuildMode;
+    this.serviceHud.hidden = mode !== 'service';
+    if (mode !== 'world') {
+      this.inBuildMode = false;
+      this.buildBanner.hidden = true;
+    }
+    this.syncTouchVisibility(inGame);
+    this.refresh();
+  }
+
+  public syncTouchVisibility(inGame?: boolean): void {
+    const active = inGame ?? GameBus.activeSceneName !== 'title';
+    const isCoarse = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth <= 900;
+    const show = active && (isCoarse || GameBus.gsm.state.settings.forceMobileControls);
+    this.touchControls.hidden = !show;
+  }
+
+  public refresh(): void {
+    const s = GameBus.gsm.state;
+    const isRain = s.weather === 'rainy';
+    const sunEl = document.getElementById('hud-weather-sun');
+    const rainEl = document.getElementById('hud-weather-rain');
+    if (sunEl && rainEl) {
+      sunEl.toggleAttribute('hidden', isRain);
+      rainEl.toggleAttribute('hidden', !isRain);
+    }
+
+    document.getElementById('hud-day-text')!.textContent =
+      `Day ${s.day} · ${s.phase[0].toUpperCase()}${s.phase.slice(1)}`;
+    document.getElementById('hud-zone')!.textContent =
+      GameBus.activeSceneName === 'service' ? "Grandma's Eatery" : ZONES[s.zone].name;
+    document.getElementById('hud-pesos')!.textContent = `₱${s.pesos}`;
+    document.getElementById('hud-rep')!.textContent = `Rep ${s.reputationLevel}`;
+
+    const staPct = Math.round((s.stamina / s.maxStamina) * 100);
+    const hpPct = Math.round((s.hp / s.maxHp) * 100);
+    (document.getElementById('hud-stamina-fill') as HTMLElement).style.width = `${staPct}%`;
+    document.getElementById('hud-stamina-val')!.textContent = `${s.stamina}`;
+    (document.getElementById('hud-hp-fill') as HTMLElement).style.width = `${hpPct}%`;
+    document.getElementById('hud-hp-val')!.textContent = `${s.hp}`;
+
+    this.objText.textContent = GameBus.gsm.getActiveStoryObjective();
+
+    const sfxOn = document.getElementById('hud-sfx-on');
+    const sfxOff = document.getElementById('hud-sfx-off');
+    const muteLbl = document.getElementById('hud-mute-label');
+    if (sfxOn && sfxOff) {
+      sfxOn.toggleAttribute('hidden', s.settings.muted);
+      sfxOff.toggleAttribute('hidden', !s.settings.muted);
+    }
+    if (muteLbl) {
+      muteLbl.textContent = s.settings.muted ? 'Muted' : 'SFX';
+    }
+
+    // Hotbar active slot, cached icons & labels
+    for (const btn of this.hotbar.querySelectorAll<HTMLButtonElement>('[data-slot]')) {
+      btn.classList.toggle('is-active', btn.dataset.slot === s.equippedSlot);
+    }
+    const hoeImg = document.getElementById('slot-hoe-img') as HTMLImageElement | null;
+    if (hoeImg) hoeImg.src = resolveUiIcon(UPGRADE_TRACK_META.hoe.icon[s.upgrades.hoe]);
+    const waterImg = document.getElementById('slot-water-img') as HTMLImageElement | null;
+    if (waterImg) waterImg.src = resolveUiIcon(UPGRADE_TRACK_META.watering_can.icon[s.upgrades.watering_can]);
+
+    document.getElementById('slot-water-label')!.textContent = `Can ${s.waterLevel}/${s.maxWaterLevel}`;
+    const wTier = s.upgrades.weapon;
+    (document.getElementById('slot-weapon-img') as HTMLImageElement).src =
+      resolveUiIcon(UPGRADE_TRACK_META.weapon.icon[wTier]);
+    document.getElementById('slot-weapon-label')!.textContent =
+      wTier === 1 ? 'Spear' : wTier === 2 ? 'Machete' : 'Cleaver';
+
+    const seedDef = ITEMS[s.selectedSeed];
+    const seedCount = GameBus.gsm.getItemCount(s.selectedSeed);
+    (document.getElementById('slot-seed-img') as HTMLImageElement).src = resolveUiIcon(seedDef.icon);
+    document.getElementById('slot-seed-label')!.textContent =
+      `${seedDef.name.replace(' Seeds', '').replace(' Sapling', '')} (${seedCount})`;
+
+    this.syncTouchVisibility();
+  }
+
+  private updateBuildBanner(status: { name: string; valid: boolean; reason?: string } | null): void {
+    this.inBuildMode = Boolean(status);
+    if (!status) {
+      this.buildBanner.hidden = true;
+      if (GameBus.activeSceneName === 'world') {
+        this.hotbar.hidden = false;
+        this.objEl.hidden = false;
+      }
+      return;
+    }
+    this.buildBanner.hidden = false;
+    this.buildBanner.classList.toggle('is-invalid', !status.valid);
+    this.buildTitle.textContent = `Place ${status.name}`;
+    this.buildHint.textContent = status.valid
+      ? 'Click or tap open meadow · WASD to pan'
+      : status.reason ?? 'Move to open green meadow to place';
+    this.buildConfirmBtn.disabled = !status.valid;
+    this.hotbar.hidden = true;
+    this.objEl.hidden = true;
+    this.promptEl.hidden = true;
+  }
+
+  private bindButtons(): void {
+    document.getElementById('btn-confirm-build')!.addEventListener('click', () => {
+      GameBus.onConfirmBuildRequested?.();
+    });
+    document.getElementById('btn-cancel-build')!.addEventListener('click', () => {
+      GameBus.onCancelBuildRequested?.();
+    });
+    document.getElementById('btn-hud-bag')!.addEventListener('click', () => {
+      GameBus.audio.play('click');
+      GameBus.onOpenModal?.('bag_recipes');
+    });
+    document.getElementById('btn-hud-quests')!.addEventListener('click', () => {
+      GameBus.audio.play('click');
+      GameBus.onOpenModal?.('notice_board');
+    });
+    document.getElementById('btn-hud-mute')!.addEventListener('click', () => {
+      const next = !GameBus.gsm.state.settings.muted;
+      GameBus.gsm.setMuted(next);
+      GameBus.audio.setMuted(next);
+      this.refresh();
+    });
+    document.getElementById('btn-hud-settings')!.addEventListener('click', () => {
+      GameBus.audio.play('click');
+      GameBus.onOpenModal?.('settings');
+    });
+    document.getElementById('btn-close-service')!.addEventListener('click', () => {
+      GameBus.onCloseServiceRequested?.();
+    });
+
+    document.getElementById('slot-hoe')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('hoe'));
+    document.getElementById('slot-water')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('watering_can'));
+    document.getElementById('slot-weapon')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('weapon'));
+    document.getElementById('slot-seed')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('seed'));
+    document.getElementById('slot-cycle-seed')!.addEventListener('click', () => {
+      const next = GameBus.gsm.cycleSeed();
+      this.showToast(`Selected ${ITEMS[next].name}`);
+    });
+
+    document.getElementById('dismiss-rotate-hint')!.addEventListener('click', () => {
+      document.getElementById('rotate-hint')!.classList.add('is-dismissed');
+    });
+
+    const bindPulse = (id: string, field: 'usePressed' | 'interactPressed' | 'dashPressed') => {
+      const el = document.getElementById(id)!;
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        GameBus.audio.unlock();
+        GameBus.mobile[field] = true;
+      });
+    };
+    bindPulse('touch-use', 'usePressed');
+    bindPulse('touch-interact', 'interactPressed');
+    bindPulse('touch-dash', 'dashPressed');
+  }
+
+  private bindJoystick(): void {
+    const zone = document.getElementById('joystick-zone')!;
+    const knob = document.getElementById('joystick-knob')!;
+    let activeId: number | null = null;
+    let originX = 0;
+    let originY = 0;
+    const maxDist = 30;
+
+    const reset = () => {
+      activeId = null;
+      GameBus.mobile.moveX = 0;
+      GameBus.mobile.moveY = 0;
+      knob.style.transform = 'translate(0px, 0px)';
+    };
+
+    zone.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      GameBus.audio.unlock();
+      activeId = e.pointerId;
+      const rect = zone.getBoundingClientRect();
+      originX = rect.left + rect.width / 2;
+      originY = rect.top + rect.height / 2;
+      zone.setPointerCapture(e.pointerId);
+    });
+
+    zone.addEventListener('pointermove', (e) => {
+      if (activeId !== e.pointerId) return;
+      const dx = e.clientX - originX;
+      const dy = e.clientY - originY;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(maxDist, dist);
+      const ang = Math.atan2(dy, dx);
+      const ox = Math.cos(ang) * clamped;
+      const oy = Math.sin(ang) * clamped;
+      knob.style.transform = `translate(${ox}px, ${oy}px)`;
+      GameBus.mobile.moveX = clamped > 4 ? Math.cos(ang) * (clamped / maxDist) : 0;
+      GameBus.mobile.moveY = clamped > 4 ? Math.sin(ang) * (clamped / maxDist) : 0;
+    });
+
+    zone.addEventListener('pointerup', reset);
+    zone.addEventListener('pointercancel', reset);
+  }
+
+  private showPrompt(prompt: { key: string; text: string } | null): void {
+    if (!prompt || GameBus.modalOpen) {
+      this.promptEl.hidden = true;
+      return;
+    }
+    this.promptEl.hidden = false;
+    this.promptKey.textContent = prompt.key;
+    this.promptText.textContent = prompt.text;
+  }
+
+  private updateServiceBanner(data: { guestsServed: number; guestsTotal: number; holding: string } | null): void {
+    if (!data) {
+      this.serviceHud.hidden = true;
+      return;
+    }
+    this.serviceHud.hidden = false;
+    document.getElementById('hud-service-guests')!.textContent =
+      `${data.guestsServed} / ${data.guestsTotal} served`;
+    document.getElementById('hud-service-holding')!.textContent = data.holding;
+  }
+
+  private showToast(message: string): void {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = message;
+    this.toastRegion.appendChild(t);
+    setTimeout(() => t.remove(), 2600);
+  }
+}
