@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { CloudSaveService } from './cloud/CloudSaveService';
 import { RECIPES } from './data/recipes';
 import { GameBus } from './game/GameBus';
 import { preloadMinigameSprites } from './minigames/MinigameSprites';
@@ -7,11 +8,12 @@ import { ServiceScene } from './scenes/ServiceScene';
 import { TitleScene } from './scenes/TitleScene';
 import { WorldScene } from './scenes/WorldScene';
 import './styles/main.css';
-import type { RecipeId } from './types/game';
+import type { RecipeId, ZoneId } from './types/game';
 import { HudController } from './ui/HudController';
 import { ModalManager } from './ui/ModalManager';
 
 void preloadMinigameSprites();
+CloudSaveService.init();
 
 const hud = new HudController();
 const modals = new ModalManager();
@@ -35,6 +37,7 @@ const game = new Phaser.Game(config);
 
 const titleOverlay = document.getElementById('title-overlay')!;
 const continueBtn = document.getElementById('btn-continue-game') as HTMLButtonElement;
+const cloudBtn = document.getElementById('btn-cloud-sync') as HTMLButtonElement | null;
 if (GameBus.gsm.hasSavedGame()) {
   continueBtn.hidden = false;
 }
@@ -65,6 +68,7 @@ GameBus.onStartBuildPlacementRequested = (kind, mode) => {
 };
 GameBus.onSleepAdvanceRequested = () => {
   GameBus.gsm.advanceToNextDay();
+  void CloudSaveService.syncIfSignedIn();
   GameBus.audio.play('harvest');
   GameBus.toast(`Good morning! Day ${GameBus.gsm.state.day} (${GameBus.gsm.state.weather === 'rainy' ? 'Rainy — crops auto-watered!' : 'Sunny'})`);
   enterWorld();
@@ -93,6 +97,12 @@ continueBtn.addEventListener('click', () => {
   }
 });
 
+cloudBtn?.addEventListener('click', () => {
+  GameBus.audio.unlock();
+  GameBus.audio.play('click');
+  modals.open('cloud_sync');
+});
+
 document.getElementById('btn-title-help')!.addEventListener('click', () => {
   GameBus.audio.unlock();
   modals.open('help');
@@ -103,7 +113,7 @@ document.getElementById('btn-title-help')!.addEventListener('click', () => {
   getState: () => GameBus.gsm.state,
   openModal: (m: string, p?: unknown) => modals.open(m, p),
   openCreator: () => modals.open('chef_creator', { mode: 'edit' }),
-  warpZone: (zone: 'farm' | 'plaza' | 'forest' | 'river') => {
+  warpZone: (zone: ZoneId) => {
     GameBus.gsm.setZone(zone);
     GameBus.activeSceneName = 'world';
     hud.setMode('world');
@@ -150,7 +160,7 @@ if (import.meta.env.DEV) {
     const waitBoot = window.setInterval(() => {
       if (!game.scene.isActive('TitleScene')) return;
       window.clearInterval(waitBoot);
-      if (z === 'farm' || z === 'plaza' || z === 'forest' || z === 'river') {
+      if (z === 'farm' || z === 'plaza' || z === 'barrio' || z === 'forest' || z === 'river') {
         GameBus.gsm.setZone(z);
       }
       enterWorld();

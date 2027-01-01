@@ -1,4 +1,4 @@
-export type ZoneId = 'farm' | 'plaza' | 'forest' | 'river';
+export type ZoneId = 'farm' | 'plaza' | 'barrio' | 'forest' | 'river';
 
 export type ItemCategory =
   | 'seed'
@@ -353,6 +353,11 @@ export interface ZoneLandmark {
     | 'npc_grandma'
     | 'npc_driver'
     | 'npc_fisherman'
+    | 'npc_child_boy'
+    | 'npc_child_girl'
+    | 'npc_student'
+    | 'npc_neighbor_woman'
+    | 'npc_neighbor_man'
     | 'sign';
   label: string;
   solid?: boolean;

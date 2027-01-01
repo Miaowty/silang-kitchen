@@ -55,7 +55,20 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
       { frameWidth: 88, frameHeight: 88 }
     );
   }
-  for (const npcId of ['vendor', 'blacksmith', 'mayor', 'critic', 'woman', 'man', 'grandma', 'driver', 'fisherman']) {
+  for (const npcId of [
+    'vendor',
+    'blacksmith',
+    'mayor',
+    'critic',
+    'woman',
+    'man',
+    'grandma',
+    'driver',
+    'fisherman',
+    'child_boy',
+    'child_girl',
+    'student',
+  ]) {
     scene.load.spritesheet(
       `npc_${npcId}_sheet`,
       `./assets/sprites/npc_${npcId}_sheet.png`,
@@ -68,6 +81,7 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     // Unified Painted Gemini Maps (48x32 outdoor + 30x17 interior)
     ['map_farm', './assets/maps/farm_map.png'],
     ['map_plaza', './assets/maps/plaza_map.png'],
+    ['map_barrio', './assets/maps/barrio_map.png'],
     ['map_forest', './assets/maps/forest_map.png'],
     ['map_river', './assets/maps/river_map.png'],
     ['map_interior', './assets/maps/interior_map.png'],
@@ -122,6 +136,9 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     ['npc_grandma', './assets/sprites/npc_grandma.png'],
     ['npc_driver', './assets/sprites/npc_driver.png'],
     ['npc_fisherman', './assets/sprites/npc_fisherman.png'],
+    ['npc_child_boy', './assets/sprites/npc_child_boy.png'],
+    ['npc_child_girl', './assets/sprites/npc_child_girl.png'],
+    ['npc_student', './assets/sprites/npc_student.png'],
     // Portraits (preloaded for zero-broken-image data URI caching in UI dialogs)
     ['portrait_chef', './assets/portraits/chef.png'],
     ['portrait_chef_female', './assets/portraits/chef_female.png'],
@@ -135,14 +152,33 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     ['portrait_driver', './assets/portraits/driver.png'],
     ['portrait_fisherman', './assets/portraits/fisherman.png'],
     ['portrait_student', './assets/portraits/student.png'],
-    // Front-Facing Orthographic Buildings
+    ['portrait_child_boy', './assets/portraits/child_boy.png'],
+    ['portrait_child_girl', './assets/portraits/child_girl.png'],
+    ['portrait_barrio_auntie', './assets/portraits/barrio_auntie.png'],
+    // Front-Facing Orthographic Buildings & Barrio Residential Houses
     ['building_eatery', './assets/buildings/eatery.png'],
     ['building_coop', './assets/buildings/coop.png'],
     ['building_barn', './assets/buildings/barn.png'],
     ['building_prep_shed', './assets/buildings/prep_shed.png'],
     ['building_market', './assets/buildings/market.png'],
     ['building_blacksmith', './assets/buildings/blacksmith.png'],
-    // Nature & Gemini World Props
+    ['house_bahay_kubo', './assets/buildings/house_bahay_kubo.png'],
+    ['house_mint', './assets/buildings/house_mint.png'],
+    ['house_sarisari', './assets/buildings/house_sarisari.png'],
+    ['house_bungalow', './assets/buildings/house_bungalow.png'],
+    // Nature, Trees, Crisp Flora & Gemini World Props
+    ['flora_mango_tree', './assets/nature/flora_mango_tree.png'],
+    ['flora_bougainvillea', './assets/nature/flora_bougainvillea.png'],
+    ['flora_hibiscus', './assets/nature/flora_hibiscus.png'],
+    ['flora_sampaguita', './assets/nature/flora_sampaguita.png'],
+    ['flora_fern', './assets/nature/flora_fern.png'],
+    ['flora_grass_emerald', './assets/nature/flora_grass_emerald.png'],
+    ['flora_grass_wildflower', './assets/nature/flora_grass_wildflower.png'],
+    ['flora_daisy_marigold', './assets/nature/flora_daisy_marigold.png'],
+    ['flora_mossy_boulder', './assets/nature/flora_mossy_boulder.png'],
+    ['flora_flower_bed', './assets/nature/flora_flower_bed.png'],
+    ['flora_vine_fence', './assets/nature/flora_vine_fence.png'],
+    ['flora_bamboo_lantern', './assets/nature/flora_bamboo_lantern.png'],
     ['nature_palm', './assets/nature/palm_tree.png'],
     ['nature_tamarind', './assets/nature/tamarind_tree.png'],
     ['nature_bamboo', './assets/nature/bamboo_clump.png'],

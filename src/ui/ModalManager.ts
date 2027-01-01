@@ -1,4 +1,5 @@
 import { resolveUiIcon } from '../assets/UiIconCache';
+import { CloudSaveService } from '../cloud/CloudSaveService';
 import { FARM_BUILDINGS, FARM_BUILDING_ORDER } from '../data/buildings';
 import { ITEMS, LIVESTOCK_SHOP, MARKET_STOCK } from '../data/items';
 import { OPTIONAL_QUESTS, STORY_STAGES } from '../data/quests';
@@ -134,6 +135,9 @@ export class ModalManager {
         this.renderChefCreator(
           payload as { mode: 'new_game' | 'edit'; onConfirm?: () => void } | undefined
         );
+        break;
+      case 'cloud_sync':
+        this.renderCloudSync();
         break;
       case 'settings':
         this.renderSettings();
@@ -1064,11 +1068,114 @@ export class ModalManager {
       this.setHeader('Mang Toto (Fisherman)', 'Silang Riverbank', './assets/portraits/fisherman.png');
       this.bodyEl.innerHTML =
         '<p class="dialogue-text">Watch out for snapping River Crabs along the sandy bank! Their meat sweetens every broth, and the sparkling river boulders hide ore for the Blacksmith.</p>';
+    } else if (who === 'child_boy') {
+      this.setHeader('Jun-Jun', 'Barrio Kid', './assets/portraits/child_boy.png');
+      this.bodyEl.innerHTML =
+        '<p class="dialogue-text">Ate/Kuya Chef! Maya and I were playing patintero in the courtyard! Can you cook Crispy Turon tonight? The caramelized saba banana is my favorite merienda!</p>';
+    } else if (who === 'child_girl') {
+      this.setHeader('Maya', 'Barrio Kid', './assets/portraits/child_girl.png');
+      this.bodyEl.innerHTML =
+        '<p class="dialogue-text">Hehe, Jun-Jun can never catch me! When we smell Chicken Adobo and Halo-Halo coming from Lola’s karinderya, we race all the way past the plaza!</p>';
+    } else if (who === 'student') {
+      this.setHeader('Ate Bea', 'Barrio Student', './assets/portraits/student.png');
+      this.bodyEl.innerHTML =
+        '<p class="dialogue-text">I walk home from school through the Town Plaza every afternoon. Studying is way easier with a warm bowl of Pork Sinigang or creamy Ginataang Kabute!</p>';
+    } else if (who === 'neighbor_woman') {
+      this.setHeader('Aling Nena', 'Barrio Neighbor', './assets/portraits/barrio_auntie.png');
+      this.bodyEl.innerHTML =
+        '<p class="dialogue-text">Magandang araw, Chef! Welcome to the Barrio Residences! We planted fresh gumamela and bougainvillea around every yard — drop by our benches anytime to rest.</p>';
+    } else if (who === 'neighbor_man') {
+      this.setHeader('Mang Cardo', 'Barrio Neighbor', './assets/portraits/mayor.png');
+      this.bodyEl.innerHTML =
+        '<p class="dialogue-text">Good to see Lola’s kitchen bustling again! Everybody on this street talks about your cooking — bring out Lechon Kawali for the Grand Barrio Fiesta!</p>';
     } else {
       this.setHeader('Food Critic', 'Visiting reviewer', './assets/portraits/critic.png');
       this.bodyEl.innerHTML =
         '<p class="dialogue-text">I appreciate honest Filipino comfort food cooked with steady heat. Upgrade your stove at the Blacksmith for smoother simmering, then serve me during Evening Service.</p>';
     }
+  }
+
+  private renderCloudSync(): void {
+    const cs = CloudSaveService.getState();
+    this.setHeader(
+      'Cloud Save & Sync',
+      cs.user
+        ? `Signed in as ${cs.user.displayName || cs.user.email || 'Chef'}`
+        : 'Sync your kitchen progress between phone and desktop',
+      getActiveChefPortrait(GameBus.gsm.state.chefAppearance)
+    );
+
+    const summaryHtml = cs.cloudSummary
+      ? `<p class="ledger-note">Latest cloud save: <strong>${cs.cloudSummary.chefName}</strong> · Day ${cs.cloudSummary.day} · ₱${cs.cloudSummary.pesos}</p>`
+      : cs.user
+        ? '<p class="ledger-note">No cloud save stored yet. Tap <strong>Save to Cloud</strong> to back up your current game.</p>'
+        : '<p class="ledger-note">Sign in with your Google Account to save or load your progress across devices. You can also keep playing anytime without signing in.</p>';
+
+    const statusHtml = cs.lastMessage
+      ? `<p class="item-desc" role="status">${cs.lastMessage}</p>`
+      : '';
+
+    const fallbackHtml = cs.popupFallbackUrl
+      ? `<p class="ledger-note"><a class="btn-secondary btn-compact" href="${cs.popupFallbackUrl}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a></p>`
+      : '';
+
+    this.bodyEl.innerHTML = `
+      <div class="modal-stack">
+        ${summaryHtml}
+        ${statusHtml}
+        ${fallbackHtml}
+        <div class="action-strip">
+          ${
+            cs.user
+              ? `
+                <button id="cloud-save-now" type="button" class="btn-primary" ${cs.busy ? 'disabled' : ''}>Save to Cloud</button>
+                <button id="cloud-load-now" type="button" class="btn-secondary" ${cs.busy ? 'disabled' : ''}>Load Cloud Save</button>
+                <button id="cloud-sign-out" type="button" class="btn-ghost" ${cs.busy ? 'disabled' : ''}>Sign Out</button>
+              `
+              : `
+                <button id="cloud-signin-save" type="button" class="btn-primary" ${cs.busy ? 'disabled' : ''}>Sign in with Google &amp; Save</button>
+                <button id="cloud-signin-load" type="button" class="btn-secondary" ${cs.busy ? 'disabled' : ''}>Sign in &amp; Load Save</button>
+              `
+          }
+        </div>
+      </div>
+    `;
+
+    this.bodyEl.querySelector('#cloud-save-now')?.addEventListener('click', async () => {
+      GameBus.audio.play('click');
+      await CloudSaveService.saveCurrentGameToCloud();
+      if (this.dialog.open) this.renderCloudSync();
+    });
+    this.bodyEl.querySelector('#cloud-load-now')?.addEventListener('click', async () => {
+      GameBus.audio.play('click');
+      const ok = await CloudSaveService.loadCloudSave();
+      if (ok) {
+        this.close();
+        GameBus.onEnterWorldRequested?.();
+      } else if (this.dialog.open) {
+        this.renderCloudSync();
+      }
+    });
+    this.bodyEl.querySelector('#cloud-sign-out')?.addEventListener('click', async () => {
+      GameBus.audio.play('click');
+      await CloudSaveService.signOut();
+      if (this.dialog.open) this.renderCloudSync();
+    });
+    this.bodyEl.querySelector('#cloud-signin-save')?.addEventListener('click', async () => {
+      GameBus.audio.play('click');
+      await CloudSaveService.saveCurrentGameToCloud();
+      if (this.dialog.open) this.renderCloudSync();
+    });
+    this.bodyEl.querySelector('#cloud-signin-load')?.addEventListener('click', async () => {
+      GameBus.audio.play('click');
+      const ok = await CloudSaveService.loadCloudSave();
+      if (ok) {
+        this.close();
+        GameBus.onEnterWorldRequested?.();
+      } else if (this.dialog.open) {
+        this.renderCloudSync();
+      }
+    });
   }
 
   private renderChefCreator(opts?: { mode: 'new_game' | 'edit'; onConfirm?: () => void }): void {
@@ -1203,10 +1310,15 @@ export class ModalManager {
       getActiveChefPortrait(GameBus.gsm.state.chefAppearance)
     );
     const s = GameBus.gsm.state.settings;
+    const cs = CloudSaveService.getState();
     this.bodyEl.innerHTML = `
       <div class="settings-row">
         <span><strong>Chef appearance</strong><br/><span class="item-desc">Change hairstyle, apron color, skin tone, or name.</span></span>
         <button id="set-customize" type="button" class="btn-secondary btn-compact">Customize Chef</button>
+      </div>
+      <div class="settings-row">
+        <span><strong>Cloud Save</strong><br/><span class="item-desc">${cs.user ? `Signed in as ${cs.user.displayName || cs.user.email || 'Chef'}` : 'Sign in with Google to sync your save across phone and desktop.'}</span></span>
+        <button id="set-cloud" type="button" class="btn-primary btn-compact">${cs.user ? 'Manage Sync' : 'Sign in with Google'}</button>
       </div>
       <div class="settings-row">
         <span><strong>Sound & music</strong></span>
@@ -1240,6 +1352,10 @@ export class ModalManager {
       GameBus.audio.play('click');
       this.renderChefCreator({ mode: 'edit' });
     });
+    this.bodyEl.querySelector('#set-cloud')!.addEventListener('click', () => {
+      GameBus.audio.play('click');
+      this.renderCloudSync();
+    });
     this.bodyEl.querySelector('#set-mute')!.addEventListener('click', () => {
       GameBus.gsm.setMuted(!s.muted);
       GameBus.audio.setMuted(!s.muted);
@@ -1256,6 +1372,7 @@ export class ModalManager {
     });
     this.bodyEl.querySelector('#set-save')!.addEventListener('click', () => {
       GameBus.gsm.saveToStorage();
+      void CloudSaveService.syncIfSignedIn();
       GameBus.toast('Progress saved');
     });
     this.bodyEl.querySelector('#set-export')!.addEventListener('click', () => {
@@ -1298,7 +1415,7 @@ export class ModalManager {
     this.setHeader('How to Play', 'Silang Kitchen — Cozy Filipino Chef RPG', './assets/portraits/grandma.png');
     this.bodyEl.innerHTML = `
       <div class="modal-stack">
-        <p class="dialogue-text"><strong>Morning & Afternoon:</strong> Till, plant and water Filipino crops, then tend Chickens (eggs and meat), Pigs (pork and belly) and Goats (milk). Visit the <strong>Town Plaza</strong> to shop at the Wet Market, read Notice Board quests, or visit the <strong>Blacksmith & Carpenter</strong> to forge upgrades and place farm buildings.</p>
+        <p class="dialogue-text"><strong>Morning & Afternoon:</strong> Till, plant and water Filipino crops, then tend Chickens (eggs and meat), Pigs (pork and belly) and Goats (milk). Visit the <strong>Town Plaza</strong> to shop at the Wet Market, read Notice Board quests, or visit the <strong>Blacksmith & Carpenter</strong> — or continue east to the <strong>Barrio Residences</strong> to chat with neighbors and kids.</p>
         <p class="dialogue-text"><strong>Wilds:</strong> Head north to the <strong>Forest Wilds</strong> (wild boars, jungle fowl, tamarind trees, iron scrap, hardwood) or south to the <strong>Riverbank</strong> (river crabs, coconut trees, clams, bamboo, river ore). Press <kbd>Space</kbd> to swing and <kbd>Shift</kbd> to dash.</p>
         <p class="dialogue-text"><strong>Evening Service:</strong> Interact with Grandma's Eatery door to set your daily menu board. Take guest orders, cook each dish on the stove through its own 5–12s culinary minigame (guest patience pauses while cooking), and deliver steaming 1–3 star plates.</p>
       </div>

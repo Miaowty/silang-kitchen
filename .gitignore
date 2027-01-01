@@ -3,3 +3,6 @@ dist/
 .asset_backup_v9/
 .DS_Store
 *.log
+public/assets/maps/.orig_*.png
+bun.lock
+

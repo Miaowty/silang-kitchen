@@ -1,0 +1,88 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection saves (ID: {saveId} == Firebase Auth UID):
+//   - ownerId: string (required, immutable, 1..128 chars, equals saveId and request.auth.uid)
+//   - chefName: string (required, 1..18 chars)
+//   - day: int (required, 1..9999)
+//   - pesos: int (required, 0..99999999)
+//   - storyStage: int (required, 1..4)
+//   - saveJson: string (required, 2..180000 chars)
+//   - updatedAt: string (required, ISO-8601 UTC timestamp, 10..40 chars)
+//
+// Access Matrix:
+// Collection saves ->
+//   - get: owner only (request.auth.uid == saveId and existing doc ownerId == request.auth.uid)
+//   - list: owner only (resource.data.ownerId == request.auth.uid)
+//   - create: owner only (request.auth.uid == saveId, ownerId == request.auth.uid, valid PlayerSave)
+//   - update: owner only (request.auth.uid == saveId, ownerId immutable, valid PlayerSave)
+//   - delete: owner only (request.auth.uid == saveId and resource.data.ownerId == request.auth.uid)
+// All other paths -> denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidPlayerSave(data) {
+      return hasRequiredFields(['ownerId', 'chefName', 'day', 'pesos', 'storyStage', 'saveJson', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'chefName', 'day', 'pesos', 'storyStage', 'saveJson', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.chefName is string
+        && data.chefName.size() >= 1
+        && data.chefName.size() <= 18
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 9999
+        && data.pesos is int
+        && data.pesos >= 0
+        && data.pesos <= 99999999
+        && data.storyStage is int
+        && data.storyStage >= 1
+        && data.storyStage <= 4
+        && data.saveJson is string
+        && data.saveJson.size() >= 2
+        && data.saveJson.size() <= 180000
+        && data.updatedAt is string
+        && data.updatedAt.size() >= 10
+        && data.updatedAt.size() <= 40;
+    }
+
+    match /saves/{saveId} {
+      allow get: if isOwner(saveId) && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(saveId)
+        && isValidPlayerSave(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == saveId;
+      allow update: if isOwner(saveId)
+        && resource.data.ownerId == request.auth.uid
+        && isValidPlayerSave(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId']);
+      allow delete: if isOwner(saveId) && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

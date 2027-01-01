@@ -5,15 +5,18 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
+    "start": "node server.js",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5173",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "phaser": "^3.88.2"
+    "express": "^5.3.0"
   },
   "devDependencies": {
+    "firebase": "^13.5.1",
+    "phaser": "^3.88.2",
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
     "vitest": "^3.0.7"

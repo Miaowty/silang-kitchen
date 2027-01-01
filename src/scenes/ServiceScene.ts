@@ -668,6 +668,7 @@ export class ServiceScene extends Phaser.Scene {
       { name: 'Town Regular', sheetKey: 'npc_woman_sheet' },
       { name: 'Jeepney Driver', sheetKey: 'npc_driver_sheet' },
       { name: 'Coastal Fisherman', sheetKey: 'npc_fisherman_sheet' },
+      { name: 'Barrio Student', sheetKey: 'npc_student_sheet' },
     ];
     const pickedGuest = guestRotation[(this.customerSeq - 1) % guestRotation.length];
     let name = pickedGuest.name;

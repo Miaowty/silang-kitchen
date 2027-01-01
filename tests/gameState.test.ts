@@ -459,6 +459,11 @@ describe('Silang Kitchen — GameStateManager & World Integrity', () => {
       ['farm', 'npc_grandma'],
       ['plaza', 'npc_driver'],
       ['river', 'npc_fisherman'],
+      ['barrio', 'npc_child_boy'],
+      ['barrio', 'npc_child_girl'],
+      ['barrio', 'npc_student'],
+      ['barrio', 'npc_neighbor_woman'],
+      ['barrio', 'npc_neighbor_man'],
     ];
     for (const [zoneId, lmId] of checks) {
       const z = ZONES[zoneId];
@@ -468,5 +473,10 @@ describe('Silang Kitchen — GameStateManager & World Integrity', () => {
         expect(insideRect(lm!.tx, lm!.ty, s), `${zoneId} ${lmId} inside solid`).toBe(false);
       }
     }
+
+    // Verify Barrio Residences has 4 house sprites & connects bidirectionally with Town Plaza
+    expect(ZONES.barrio.props.filter((p) => p.spriteKey.startsWith('house_')).length).toBe(4);
+    expect(ZONES.plaza.portals.some((p) => p.toZone === 'barrio')).toBe(true);
+    expect(ZONES.barrio.portals.some((p) => p.toZone === 'plaza')).toBe(true);
   });
 });

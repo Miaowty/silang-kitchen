@@ -140,6 +140,9 @@ export class WorldScene extends Phaser.Scene {
   private zoneDef!: ZoneDef;
   private player!: Phaser.GameObjects.Image;
   private playerShadow!: Phaser.GameObjects.Image;
+  private playerHeldItem!: Phaser.GameObjects.Image;
+  private heldShowItemKey: string | null = null;
+  private heldShowTimer = 0;
   private playerSheetKey = 'chef_sheet';
   private interactPointer!: Phaser.GameObjects.Image;
   private facing: FacingDir = { x: 0, y: 1 };
@@ -309,13 +312,30 @@ export class WorldScene extends Phaser.Scene {
         p.spriteKey === 'decor_banana' ||
         p.spriteKey === 'nature_bamboo' ||
         p.spriteKey === 'decor_reeds' ||
-        p.spriteKey === 'decor_hibiscus'
+        p.spriteKey === 'decor_hibiscus' ||
+        p.spriteKey.startsWith('flora_grass') ||
+        p.spriteKey === 'flora_fern' ||
+        p.spriteKey === 'flora_mango_tree' ||
+        p.spriteKey === 'flora_bougainvillea' ||
+        p.spriteKey === 'flora_hibiscus' ||
+        p.spriteKey === 'flora_sampaguita' ||
+        p.spriteKey === 'flora_daisy_marigold' ||
+        p.spriteKey === 'flora_flower_bed'
       ) {
         this.swayingProps.push({
           img,
           phase: x * 0.04 + y * 0.02,
-          amp: p.spriteKey === 'decor_reeds' ? 0.04 : 0.022,
+          amp:
+            p.spriteKey === 'decor_reeds' || p.spriteKey.startsWith('flora_grass')
+              ? 0.048
+              : p.spriteKey === 'flora_mango_tree'
+                ? 0.018
+                : 0.026,
         });
+      }
+      if (p.spriteKey === 'flora_bamboo_lantern') {
+        const halo = this.add.circle(x + 3, y - p.h * 0.62, 18, 0xffca54, 0.14).setDepth(y + 12);
+        this.glowHalos.push(halo);
       }
       if (p.solid) {
         this.solidRects.push(new Phaser.Geom.Rectangle(x - 10, y - 14, 20, 14));
@@ -344,7 +364,7 @@ export class WorldScene extends Phaser.Scene {
       .setDepth(9700)
       .setVisible(false);
 
-    // 10. Player Chef
+    // 10. Player Chef & Held Tool/Item Sprite
     this.playerSheetKey = getActiveChefSheetKey(this);
     const sp = this.pendingSpawn ?? this.zoneDef.defaultSpawn;
     const px = sp.tx * 16 + 8;
@@ -352,6 +372,13 @@ export class WorldScene extends Phaser.Scene {
     this.playerShadow = this.add.image(px, py + 3, 'fx_shadow').setDisplaySize(24, 8).setDepth(py - 1);
     this.player = this.add.image(px, py, this.playerSheetKey, 0).setOrigin(0.5, 0.85).setDisplaySize(44, 44);
     this.player.setDepth(py);
+    this.heldShowItemKey = null;
+    this.heldShowTimer = 0;
+    this.playerHeldItem = this.add
+      .image(px + 9, py - 11, 'item_tool_hoe')
+      .setOrigin(0.5, 0.5)
+      .setDisplaySize(16, 16)
+      .setDepth(py + 2);
     this.cameras.main.startFollow(this.player, false, 0.14, 0.14);
 
     // 11. Living-World Atmosphere & Day-Phase Lighting
@@ -733,6 +760,35 @@ export class WorldScene extends Phaser.Scene {
           } else if (this.zoneDef.id === 'river' && lm.id === 'npc_fisherman') {
             patrolBounds = { minX: 21.0 * 16, maxX: 25.2 * 16, minY: 19.6 * 16, maxY: 22.8 * 16 };
             initTimer = 2.6;
+          } else if (this.zoneDef.id === 'barrio') {
+            if (lm.id === 'npc_child_boy') {
+              patrolBounds = { minX: 19.5 * 16, maxX: 29.0 * 16, minY: 14.2 * 16, maxY: 20.4 * 16 };
+              benchSeatIndex = 0;
+              benchRouteTo = [{ x: 20.8 * 16, y: 13.5 * 16 }];
+              benchRouteFrom = [{ x: 20.8 * 16, y: 14.2 * 16 }];
+              initTimer = 0.8;
+            } else if (lm.id === 'npc_child_girl') {
+              patrolBounds = { minX: 20.0 * 16, maxX: 29.5 * 16, minY: 14.4 * 16, maxY: 20.6 * 16 };
+              benchSeatIndex = 2;
+              benchRouteTo = [{ x: 26.8 * 16, y: 13.5 * 16 }];
+              benchRouteFrom = [{ x: 26.8 * 16, y: 14.2 * 16 }];
+              initTimer = 0.9;
+            } else if (lm.id === 'npc_student') {
+              patrolBounds = { minX: 11.5 * 16, maxX: 19.0 * 16, minY: 14.8 * 16, maxY: 19.0 * 16 };
+              benchSeatIndex = 1;
+              benchRouteTo = [{ x: 22.2 * 16, y: 13.5 * 16 }];
+              benchRouteFrom = [{ x: 22.2 * 16, y: 14.5 * 16 }];
+              initTimer = 2.0;
+            } else if (lm.id === 'npc_neighbor_woman') {
+              patrolBounds = { minX: 31.0 * 16, maxX: 39.0 * 16, minY: 13.0 * 16, maxY: 17.5 * 16 };
+              initTimer = 2.4;
+            } else if (lm.id === 'npc_neighbor_man') {
+              patrolBounds = { minX: 29.5 * 16, maxX: 38.5 * 16, minY: 18.0 * 16, maxY: 21.0 * 16 };
+              benchSeatIndex = 3;
+              benchRouteTo = [{ x: 28.2 * 16, y: 13.5 * 16 }];
+              benchRouteFrom = [{ x: 28.2 * 16, y: 15.0 * 16 }];
+              initTimer = 2.8;
+            }
           } else if (this.zoneDef.id === 'plaza') {
             if (lm.id === 'npc_vendor') {
               patrolBounds = { minX: 8.5 * 16, maxX: 11.5 * 16, minY: 12.8 * 16, maxY: 13.5 * 16 };
@@ -873,6 +929,42 @@ export class WorldScene extends Phaser.Scene {
           standY: 27.4 * 16,
           facing: 'down',
           label: 'Sit on Plaza Bench',
+        }
+      );
+    } else if (this.zoneDef.id === 'barrio') {
+      // 2 Wooden Barrio Courtyard Benches flanking the central cobblestone circle
+      this.worldSeats.push(
+        {
+          index: 0,
+          x: 20.8 * 16,
+          y: 12.6 * 16,
+          standY: 13.6 * 16,
+          facing: 'down',
+          label: 'Sit on Barrio Bench',
+        },
+        {
+          index: 1,
+          x: 22.2 * 16,
+          y: 12.6 * 16,
+          standY: 13.6 * 16,
+          facing: 'down',
+          label: 'Sit on Barrio Bench',
+        },
+        {
+          index: 2,
+          x: 26.8 * 16,
+          y: 12.6 * 16,
+          standY: 13.6 * 16,
+          facing: 'down',
+          label: 'Sit on Barrio Bench',
+        },
+        {
+          index: 3,
+          x: 28.2 * 16,
+          y: 12.6 * 16,
+          standY: 13.6 * 16,
+          facing: 'down',
+          label: 'Sit on Barrio Bench',
         }
       );
     }
@@ -1072,14 +1164,16 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private buildAtmosphere(worldW: number, worldH: number): void {
-    // 1. Day-phase screen color grading glaze
+    // 1. Crisp day-phase grading (zero milky wash in morning so pixel art stays vivid!)
     const phase = GameBus.gsm.state.phase;
-    const tintColor = phase === 'morning' ? 0xfff3cf : phase === 'afternoon' ? 0xffcb78 : 0x4b2a5a;
-    const tintAlpha = phase === 'morning' ? 0.05 : phase === 'afternoon' ? 0.08 : 0.16;
-    this.add
-      .rectangle(480, 270, 960, 540, tintColor, tintAlpha)
-      .setScrollFactor(0)
-      .setDepth(9600);
+    const tintColor = phase === 'morning' ? 0xfff3cf : phase === 'afternoon' ? 0xffbe66 : 0x4b2a5a;
+    const tintAlpha = phase === 'morning' ? 0 : phase === 'afternoon' ? 0.045 : 0.14;
+    if (tintAlpha > 0) {
+      this.add
+        .rectangle(480, 270, 960, 540, tintColor, tintAlpha)
+        .setScrollFactor(0)
+        .setDepth(9600);
+    }
     if (phase === 'evening') {
       for (const halo of this.glowHalos) {
         halo.setScale(1.25).setAlpha(halo.alpha * 1.45);
@@ -1087,7 +1181,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     // 2. Per-zone ambient living elements
-    if (this.zoneDef.id === 'farm') {
+    if (this.zoneDef.id === 'farm' || this.zoneDef.id === 'barrio') {
       // Drifting golden sunlit pollen motes
       for (let i = 0; i < 12; i++) {
         const mx = Phaser.Math.Between(64, worldW - 64);
@@ -1103,12 +1197,19 @@ export class WorldScene extends Phaser.Scene {
           kind: 'pollen',
         });
       }
-      // 3 flapping pixel butterflies around flowers and meadow
-      const bfSpots = [
-        { x: 18 * 16, y: 17 * 16, tint: 0xffd166 },
-        { x: 34 * 16, y: 13 * 16, tint: 0xfff3d4 },
-        { x: 12 * 16, y: 23 * 16, tint: 0xffb38a },
-      ];
+      // 3 flapping pixel butterflies around flowers and yards
+      const bfSpots =
+        this.zoneDef.id === 'barrio'
+          ? [
+              { x: 19 * 16, y: 11 * 16, tint: 0xffd166 },
+              { x: 29 * 16, y: 24 * 16, tint: 0xff9ec4 },
+              { x: 11 * 16, y: 27 * 16, tint: 0xfff3d4 },
+            ]
+          : [
+              { x: 18 * 16, y: 17 * 16, tint: 0xffd166 },
+              { x: 34 * 16, y: 13 * 16, tint: 0xfff3d4 },
+              { x: 12 * 16, y: 23 * 16, tint: 0xffb38a },
+            ];
       for (const b of bfSpots) {
         const img = this.add
           .image(b.x, b.y, 'fx_butterfly_0')
@@ -1762,6 +1863,7 @@ export class WorldScene extends Phaser.Scene {
         const seat = this.playerSeatedSeat;
         this.player.setPosition(seat.x, seat.y).setDepth(seat.y + 6);
         this.playerShadow.setPosition(seat.x, seat.y + 4).setDepth(seat.y + 4);
+        this.playerHeldItem.setVisible(false);
         applyCharacterSeatedPose({
           sprite: this.player,
           shadow: this.playerShadow,
@@ -1858,6 +1960,7 @@ export class WorldScene extends Phaser.Scene {
     this.facing = { x: 0, y: 1 };
     this.player.setPosition(seat.x, seat.y).setDepth(seat.y + 6);
     this.playerShadow.setPosition(seat.x, seat.y + 4).setDepth(seat.y + 4);
+    this.playerHeldItem.setVisible(false);
     applyCharacterSeatedPose({
       sprite: this.player,
       shadow: this.playerShadow,
@@ -1890,6 +1993,7 @@ export class WorldScene extends Phaser.Scene {
       animTime: this.animTime,
       baseSize: 44,
     });
+    this.updatePlayerHeldItem(false, 0);
   }
 
   private moveWithCollisions(dx: number, dy: number): void {
@@ -1927,6 +2031,121 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
+  private showPickedItem(itemId: ItemId): void {
+    const texKey = `item_${itemId}`;
+    if (!this.textures.exists(texKey)) return;
+    this.heldShowItemKey = texKey;
+    this.heldShowTimer = 1.1;
+  }
+
+  private getEquippedHeldTextureKey(): string {
+    const st = GameBus.gsm.state;
+    const slot = st.equippedSlot;
+    if (slot === 'hoe') {
+      return st.upgrades.hoe >= 3
+        ? 'item_tool_hoe_steel'
+        : st.upgrades.hoe === 2
+          ? 'item_tool_hoe_iron'
+          : 'item_tool_hoe';
+    }
+    if (slot === 'watering_can') {
+      return st.upgrades.watering_can >= 3
+        ? 'item_tool_water_steel'
+        : st.upgrades.watering_can === 2
+          ? 'item_tool_water_copper'
+          : 'item_tool_water';
+    }
+    if (slot === 'weapon') {
+      return st.upgrades.weapon >= 3
+        ? 'item_weapon_cleaver'
+        : st.upgrades.weapon === 2
+          ? 'item_weapon_machete'
+          : 'item_weapon_spear';
+    }
+    const seedKey = `item_${st.selectedSeed}`;
+    return this.textures.exists(seedKey) ? seedKey : 'item_seed_garlic';
+  }
+
+  private updatePlayerHeldItem(moving: boolean, dt: number): void {
+    if (!this.playerHeldItem) return;
+    if (this.playerSeatedSeat) {
+      this.playerHeldItem.setVisible(false);
+      return;
+    }
+
+    if (this.heldShowTimer > 0) {
+      this.heldShowTimer = Math.max(0, this.heldShowTimer - dt);
+      if (this.heldShowTimer <= 0) this.heldShowItemKey = null;
+    }
+
+    // Proudly hold freshly harvested / foraged item overhead (Stardew style!)
+    if (this.heldShowItemKey && this.heldShowTimer > 0) {
+      const pop = this.heldShowTimer > 0.92 ? 1.18 : 1.0;
+      const bob = Math.sin(this.animTime * 8) * 1.3;
+      this.playerHeldItem
+        .setTexture(this.heldShowItemKey)
+        .setVisible(true)
+        .setFlipX(false)
+        .setRotation(0)
+        .setDisplaySize(17 * pop, 17 * pop)
+        .setPosition(this.player.x, this.player.y - 36 + bob)
+        .setDepth(this.player.y + 4);
+      return;
+    }
+
+    const key = this.getEquippedHeldTextureKey();
+    if (!this.textures.exists(key)) {
+      this.playerHeldItem.setVisible(false);
+      return;
+    }
+
+    const walkBob = moving ? Math.sin(this.walkAnimTimer * 16) * 1.4 : Math.sin(this.animTime * 3.5) * 0.5;
+    const swingRatio = this.actionPunchTimer > 0 ? Math.sin((this.actionPunchTimer / 0.16) * Math.PI) : 0;
+    const isSeed = GameBus.gsm.state.equippedSlot === 'seed';
+    const sz = isSeed ? 13 : 16;
+
+    let ox = 10;
+    let oy = -11 + walkBob;
+    let rot = -0.18 + swingRatio * 1.05;
+    let flipX = false;
+    let depthOff = 2;
+
+    if (this.facing.x < 0) {
+      ox = -10 - swingRatio * 5;
+      oy = -11 + walkBob + swingRatio * 2;
+      flipX = true;
+      rot = 0.18 - swingRatio * 1.05;
+      depthOff = 2;
+    } else if (this.facing.x > 0) {
+      ox = 10 + swingRatio * 5;
+      oy = -11 + walkBob + swingRatio * 2;
+      flipX = false;
+      rot = -0.18 + swingRatio * 1.05;
+      depthOff = 2;
+    } else if (this.facing.y < 0) {
+      ox = 9;
+      oy = -14 + walkBob - swingRatio * 4;
+      flipX = false;
+      rot = -0.35 - swingRatio * 0.7;
+      depthOff = -1;
+    } else {
+      ox = 9 + swingRatio * 2;
+      oy = -10 + walkBob + swingRatio * 4;
+      flipX = false;
+      rot = 0.1 + swingRatio * 0.95;
+      depthOff = 2;
+    }
+
+    this.playerHeldItem
+      .setTexture(key)
+      .setVisible(true)
+      .setFlipX(flipX)
+      .setRotation(isSeed ? rot * 0.35 : rot)
+      .setDisplaySize(sz, sz)
+      .setPosition(this.player.x + ox, this.player.y + oy)
+      .setDepth(this.player.y + depthOff);
+  }
+
   private updatePlayerVisual(moving: boolean, dt: number): void {
     if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 18) % 2 === 0) {
       this.player.setAlpha(0.5);
@@ -1959,6 +2178,7 @@ export class WorldScene extends Phaser.Scene {
       dashDirX: this.dashDir.x,
       actionPunchTimer: this.actionPunchTimer,
     });
+    this.updatePlayerHeldItem(moving, dt);
 
     // Dash afterimage ghost trail
     if (this.dashTimer > 0) {
@@ -2165,7 +2385,8 @@ export class WorldScene extends Phaser.Scene {
           talking: npc.talkTimer > 0,
         });
       } else if (npc.state === 'walking') {
-        const reached = this.moveNpcToward(npc, npc.targetX, npc.targetY, 34, dt);
+        const walkSpd = npc.landmarkId.startsWith('npc_child_') ? 52 : 34;
+        const reached = this.moveNpcToward(npc, npc.targetX, npc.targetY, walkSpd, dt);
         applyCharacterWalkPose({
           sprite: npc.sprite,
           shadow: npc.shadow,
@@ -2180,7 +2401,9 @@ export class WorldScene extends Phaser.Scene {
         });
         if (reached) {
           npc.state = 'idle';
-          npc.stateTimer = Phaser.Math.FloatBetween(2.2, 4.4);
+          npc.stateTimer = npc.landmarkId.startsWith('npc_child_')
+            ? Phaser.Math.FloatBetween(0.7, 1.8)
+            : Phaser.Math.FloatBetween(2.2, 4.4);
           npc.walkTimer = 0;
         }
       } else {
@@ -2279,6 +2502,7 @@ export class WorldScene extends Phaser.Scene {
       if (plot?.ready) {
         const res = GameBus.gsm.harvestPlot(plot.tx, plot.ty);
         if (res.ok) {
+          if (res.cropId) this.showPickedItem(res.cropId);
           GameBus.audio.play('harvest');
           this.spawnBurst(plot.tx * 16 + 8, plot.ty * 16 + 6, 0xffe484, 7, 16);
           GameBus.toast(res.message);
@@ -2505,6 +2729,7 @@ export class WorldScene extends Phaser.Scene {
         duration: 60,
       });
       GameBus.audio.play('harvest');
+      this.showPickedItem('saba_banana');
       this.spawnBurst(n.x, n.y - 30, 0xffe066, 9, 18);
       GameBus.toast(res.message);
       this.floatingText(n.x, n.y - 48, `+${res.qty} Saba Banana`, '#ffe588');
@@ -2528,6 +2753,7 @@ export class WorldScene extends Phaser.Scene {
         duration: 60,
       });
       GameBus.audio.play('harvest');
+      this.showPickedItem(kind);
       this.spawnBurst(n.x, n.y - 32, kind === 'tamarind' ? 0xd99e46 : 0xeef5d8, 9, 18);
       GameBus.toast(res.message);
       this.floatingText(
@@ -2544,6 +2770,7 @@ export class WorldScene extends Phaser.Scene {
       const qty = n.itemId === 'kabute' && isRainy ? 2 : 1;
       if (GameBus.gsm.collectForage(n.id, n.itemId, qty)) {
         GameBus.audio.play('harvest');
+        this.showPickedItem(n.itemId);
         this.spawnBurst(n.x, n.y - 6, 0xc7f0a8, 7, 16);
         const rainNote = n.itemId === 'kabute' && isRainy ? ' (Rain-fresh Kabute!)' : '';
         GameBus.toast(`Foraged ${qty}× ${ITEMS[n.itemId].name}${rainNote}`);
@@ -2555,6 +2782,7 @@ export class WorldScene extends Phaser.Scene {
         return;
       }
       GameBus.audio.play('harvest');
+      this.showPickedItem(n.itemId);
       this.spawnBurst(n.x, n.y - 8, 0xffe09c, 8, 18);
       GameBus.toast(`Gathered 2× ${ITEMS[n.itemId].name}`);
       this.floatingText(n.x, n.y - 16, `+2 ${ITEMS[n.itemId].name}`, '#ffe89c');
@@ -3045,6 +3273,26 @@ export class WorldScene extends Phaser.Scene {
       case 'npc_fisherman':
         markTalk('npc_fisherman');
         GameBus.onOpenModal?.('npc_dialogue', 'fisherman');
+        break;
+      case 'npc_child_boy':
+        markTalk('npc_child_boy');
+        GameBus.onOpenModal?.('npc_dialogue', 'child_boy');
+        break;
+      case 'npc_child_girl':
+        markTalk('npc_child_girl');
+        GameBus.onOpenModal?.('npc_dialogue', 'child_girl');
+        break;
+      case 'npc_student':
+        markTalk('npc_student');
+        GameBus.onOpenModal?.('npc_dialogue', 'student');
+        break;
+      case 'npc_neighbor_woman':
+        markTalk('npc_neighbor_woman');
+        GameBus.onOpenModal?.('npc_dialogue', 'neighbor_woman');
+        break;
+      case 'npc_neighbor_man':
+        markTalk('npc_neighbor_man');
+        GameBus.onOpenModal?.('npc_dialogue', 'neighbor_man');
         break;
     }
   }

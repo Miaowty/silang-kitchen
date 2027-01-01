@@ -1,0 +1,56 @@
+{
+  "entities": {
+    "PlayerSave": {
+      "title": "Player Save",
+      "description": "Cloud-synced Silang Kitchen save slot owned by an authenticated player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who owns this save.",
+          "maxLength": 128
+        },
+        "chefName": {
+          "type": "string",
+          "description": "Custom Chef display name.",
+          "maxLength": 18
+        },
+        "day": {
+          "type": "integer",
+          "description": "In-game calendar day.",
+          "minimum": 1,
+          "maximum": 9999
+        },
+        "pesos": {
+          "type": "integer",
+          "description": "Current Philippine Peso balance.",
+          "minimum": 0,
+          "maximum": 99999999
+        },
+        "storyStage": {
+          "type": "integer",
+          "description": "Active story chapter stage (1 to 4).",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "saveJson": {
+          "type": "string",
+          "description": "Serialized SaveState JSON payload.",
+          "maxLength": 180000
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the last save write.",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "chefName", "day", "pesos", "storyStage", "saveJson", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/saves/{saveId}": {
+      "schema": "PlayerSave",
+      "description": "Per-player cloud save documents keyed by the player's Firebase Auth UID."
+    }
+  }
+}
