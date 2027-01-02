@@ -79,13 +79,14 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
 
   const images: Array<[string, string]> = [
     ['title_bg', './assets/title_bg.png'],
-    // All 5 Clean Revamped Organic Terrain Maps + Interior Karinderya
-    ['map_farm', './assets/maps/farm_map_v16.png'],
-    ['map_plaza', './assets/maps/plaza_map_v17.png'],
+    // v18 Hybrid Rich Painted Foundations + Warm-Graded Barrio + Interior Karinderya
+    ['map_farm', './assets/maps/farm_map.png'],
+    ['map_plaza', './assets/maps/plaza_map.png'],
     ['map_barrio', './assets/maps/barrio_map.png'],
-    ['map_forest', './assets/maps/forest_map_v17.png'],
-    ['map_river', './assets/maps/river_map_v17.png'],
+    ['map_forest', './assets/maps/forest_map.png'],
+    ['map_river', './assets/maps/river_map.png'],
     ['map_interior', './assets/maps/interior_map.png'],
+    ['plaza_arch_fg', './assets/maps/plaza_arch_fg.png'],
     // Nano Banana Crop Stages & Combat/Weather FX
     ['crop_seed', './assets/fx/crop_seed.png'],
     ['crop_sprout', './assets/fx/crop_sprout.png'],
@@ -325,28 +326,99 @@ export function generateSeamlessTilesAndProps(scene: Phaser.Scene): void {
     canvas.refresh();
   };
 
-  // Soft warm-umber feathered contact shadow ellipse
+  // Layer 1: Warm olive-umber Contact AO shadow ellipse (never muddy gray!)
   makeFx('fx_shadow', 32, 12, (c) => {
     const grad = c.createRadialGradient(16, 6, 3, 16, 6, 15);
-    grad.addColorStop(0, 'rgba(32, 18, 10, 0.34)');
-    grad.addColorStop(0.7, 'rgba(32, 18, 10, 0.20)');
-    grad.addColorStop(1, 'rgba(32, 18, 10, 0)');
+    grad.addColorStop(0, 'rgba(34, 30, 14, 0.42)');
+    grad.addColorStop(0.68, 'rgba(38, 34, 15, 0.24)');
+    grad.addColorStop(1, 'rgba(38, 34, 15, 0)');
     c.fillStyle = grad;
     c.beginPath();
-    c.ellipse(16, 6, 15, 5, 0, 0, Math.PI * 2);
+    c.ellipse(16, 6, 15, 5.2, 0, 0, Math.PI * 2);
     c.fill();
   });
 
-  // Soft warm earthy dirt apron to ground placed farm buildings naturally in the painted meadow
+  // Layer 2: Soft 40-deg directional ground cast shadow (upper-left sun -> lower-right shadow)
+  makeFx('fx_cast_shadow', 48, 18, (c) => {
+    const grad = c.createRadialGradient(24, 9, 4, 24, 9, 23);
+    grad.addColorStop(0, 'rgba(40, 44, 18, 0.28)');
+    grad.addColorStop(0.65, 'rgba(42, 46, 18, 0.14)');
+    grad.addColorStop(1, 'rgba(42, 46, 18, 0)');
+    c.fillStyle = grad;
+    c.beginPath();
+    c.ellipse(24, 9, 22, 8, 0, 0, Math.PI * 2);
+    c.fill();
+  });
+
+  // Tight rounded-rect foundation shadow for orthographic houses & farm buildings
+  makeFx('fx_building_shadow', 96, 22, (c) => {
+    const drawPill = (x: number, y: number, w: number, h: number, r: number, color: string) => {
+      c.fillStyle = color;
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.lineTo(x + w - r, y);
+      c.quadraticCurveTo(x + w, y, x + w, y + r);
+      c.lineTo(x + w, y + h - r);
+      c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      c.lineTo(x + r, y + h);
+      c.quadraticCurveTo(x, y + h, x, y + h - r);
+      c.lineTo(x, y + r);
+      c.quadraticCurveTo(x, y, x + r, y);
+      c.closePath();
+      c.fill();
+    };
+    drawPill(4, 5, 90, 15, 7, 'rgba(38, 42, 16, 0.18)');
+    drawPill(5, 3, 86, 12, 5, 'rgba(34, 30, 14, 0.30)');
+    drawPill(8, 2, 80, 7, 3, 'rgba(30, 22, 10, 0.36)');
+  });
+
+  // Soft warm earthy dirt apron to ground Barrio houses & placed farm buildings into grass
   makeFx('fx_dirt_apron', 96, 36, (c) => {
     const grad = c.createRadialGradient(48, 18, 12, 48, 18, 46);
-    grad.addColorStop(0, 'rgba(169, 121, 70, 0.50)');
-    grad.addColorStop(0.65, 'rgba(159, 109, 55, 0.26)');
-    grad.addColorStop(1, 'rgba(159, 109, 55, 0)');
+    grad.addColorStop(0, 'rgba(172, 124, 68, 0.44)');
+    grad.addColorStop(0.65, 'rgba(160, 112, 56, 0.22)');
+    grad.addColorStop(1, 'rgba(160, 112, 56, 0)');
     c.fillStyle = grad;
     c.beginPath();
     c.ellipse(48, 18, 46, 16, 0, 0, Math.PI * 2);
     c.fill();
+  });
+
+  // Feathered radial warm light pool for BlendModes.ADD on lamps, windows, forge hearth & fireflies
+  makeFx('fx_light_glow', 64, 64, (c) => {
+    const grad = c.createRadialGradient(32, 32, 2, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(255, 240, 190, 0.85)');
+    grad.addColorStop(0.32, 'rgba(255, 198, 96, 0.46)');
+    grad.addColorStop(0.68, 'rgba(255, 152, 58, 0.14)');
+    grad.addColorStop(1, 'rgba(255, 132, 40, 0)');
+    c.fillStyle = grad;
+    c.fillRect(0, 0, 64, 64);
+  });
+
+  // Crisp 1px pixel-art concentric water ripple ring (Plaza Fountain basins, pier pilings & fish)
+  makeFx('fx_water_ripple', 18, 8, (c) => {
+    c.fillStyle = 'rgba(232, 252, 255, 0.82)';
+    c.fillRect(4, 0, 10, 1);
+    c.fillRect(2, 1, 2, 1);
+    c.fillRect(14, 1, 2, 1);
+    c.fillRect(1, 2, 1, 4);
+    c.fillRect(16, 2, 1, 4);
+    c.fillRect(2, 6, 2, 1);
+    c.fillRect(14, 6, 2, 1);
+    c.fillRect(4, 7, 10, 1);
+  });
+
+  // 8x4 silver-teal leaping river fish silhouette
+  makeFx('fx_fish', 8, 4, (c) => {
+    c.fillStyle = '#d4f6ff';
+    c.fillRect(2, 1, 4, 2);
+    c.fillStyle = '#ffffff';
+    c.fillRect(3, 1, 2, 1);
+    c.fillStyle = '#6fb8cc';
+    c.fillRect(0, 0, 2, 1);
+    c.fillRect(0, 3, 2, 1);
+    c.fillRect(1, 1, 1, 2);
+    c.fillRect(6, 1, 2, 2);
   });
 
   // 10x10 golden downward pixel chevron for diegetic interactable targeting

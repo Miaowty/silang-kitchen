@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { FARM_BUILDINGS } from '../src/data/buildings';
 import { ITEMS } from '../src/data/items';
 import { getStoveBonus } from '../src/data/upgrades';
 import { ZONES, ZONE_ORDER } from '../src/data/zones';
@@ -480,25 +483,81 @@ describe('Silang Kitchen — GameStateManager & World Integrity', () => {
     expect(ZONES.barrio.portals.some((p) => p.toZone === 'plaza')).toBe(true);
   });
 
-  it('uses clean organic terrain maps across all 5 zones with standalone building, fountain, arch, and dock sprites', () => {
+  it('wires all 5 v18 hybrid painted foundations, plaza arch overhang, Barrio houses, and exact 2.00x pixel-parity sprites', () => {
     for (const zoneId of ZONE_ORDER) {
       const z = ZONES[zoneId];
-      expect(z.mapKey, `${zoneId} should reference its organic terrain map`).toBeDefined();
+      expect(z.mapKey, `${zoneId} should reference its painted foundation map`).toBeDefined();
     }
 
-    // Revamped Farmyard standalone sprites
-    expect(ZONES.farm.landmarks.some((l) => l.spriteKey === 'building_eatery')).toBe(true);
-    expect(ZONES.farm.props.some((p) => p.spriteKey === 'decor_scarecrow')).toBe(true);
-    expect(ZONES.farm.props.some((p) => p.spriteKey === 'decor_bench')).toBe(true);
-    // Revamped Town Plaza standalone buildings, 4-frame animated fountain & fiesta arch
-    expect(ZONES.plaza.landmarks.some((l) => l.spriteKey === 'building_market')).toBe(true);
-    expect(ZONES.plaza.landmarks.some((l) => l.spriteKey === 'building_blacksmith')).toBe(true);
-    expect(ZONES.plaza.props.some((p) => p.spriteKey === 'decor_fountain')).toBe(true);
-    expect(ZONES.plaza.props.some((p) => p.spriteKey === 'decor_fiesta_arch')).toBe(true);
-    // Barrio Residences 4 houses & 2 benches
+    // Town Plaza walk-under Fiesta Arch overhang cutout
+    expect(ZONES.plaza.foregroundOverlays?.some((ov) => ov.key === 'plaza_arch_fg')).toBe(true);
+    // Barrio Residences 4 houses & 2 un-squashed benches
     expect(ZONES.barrio.props.filter((p) => p.spriteKey.startsWith('house_')).length).toBe(4);
     expect(ZONES.barrio.props.filter((p) => p.spriteKey === 'decor_bench').length).toBe(2);
-    // Revamped Riverbank standalone wooden fishing dock
-    expect(ZONES.river.props.some((p) => p.spriteKey === 'decor_dock')).toBe(true);
+
+    // Helper: read PNG width & height directly from IHDR chunk (bytes 16..24)
+    const readPngSize = (relAssetPath: string): { w: number; h: number } => {
+      const abs = path.resolve(process.cwd(), 'public/assets', relAssetPath);
+      const buf = fs.readFileSync(abs);
+      return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    };
+
+    // 1. All buildable Farm buildings match exact 2.00x displayW/displayH
+    for (const def of Object.values(FARM_BUILDINGS)) {
+      const rel = def.icon.replace(/^\.\/assets\//, '');
+      const png = readPngSize(rel);
+      expect(png.w, `${def.kind} width must be exact 2x`).toBe(def.displayW * 2);
+      expect(png.h, `${def.kind} height must be exact 2x`).toBe(def.displayH * 2);
+    }
+
+    // 2. All placed world props in zones.ts match exact 2.00x texture pixel dimensions
+    const keyToRel: Record<string, string> = {
+      house_bahay_kubo: 'buildings/house_bahay_kubo.png',
+      house_mint: 'buildings/house_mint.png',
+      house_sarisari: 'buildings/house_sarisari.png',
+      house_bungalow: 'buildings/house_bungalow.png',
+      decor_bench: 'decor/plaza_bench.png',
+      flora_mango_tree: 'nature/flora_mango_tree.png',
+      flora_bougainvillea: 'nature/flora_bougainvillea.png',
+      flora_hibiscus: 'nature/flora_hibiscus.png',
+      flora_sampaguita: 'nature/flora_sampaguita.png',
+      flora_fern: 'nature/flora_fern.png',
+      flora_grass_emerald: 'nature/flora_grass_emerald.png',
+      flora_grass_wildflower: 'nature/flora_grass_wildflower.png',
+      flora_daisy_marigold: 'nature/flora_daisy_marigold.png',
+      flora_mossy_boulder: 'nature/flora_mossy_boulder.png',
+      flora_flower_bed: 'nature/flora_flower_bed.png',
+      flora_bamboo_lantern: 'nature/flora_bamboo_lantern.png',
+    };
+    for (const zoneId of ZONE_ORDER) {
+      for (const prop of ZONES[zoneId].props) {
+        const rel = keyToRel[prop.spriteKey];
+        expect(rel, `Unmapped prop spriteKey ${prop.spriteKey}`).toBeDefined();
+        const png = readPngSize(rel);
+        expect(png.w, `${zoneId} ${prop.spriteKey} width must be exact 2x`).toBe(prop.w * 2);
+        expect(png.h, `${zoneId} ${prop.spriteKey} height must be exact 2x`).toBe(prop.h * 2);
+      }
+    }
+
+    // 3. All harvestable trees & scavenge nodes match exact 2.00x WorldScene display sizes
+    const resourceChecks: Array<[string, number, number]> = [
+      ['nature/tree_banana_fruiting.png', 54, 64],
+      ['nature/tree_banana_empty.png', 54, 64],
+      ['nature/tree_tamarind_fruiting.png', 58, 68],
+      ['nature/tree_tamarind_empty.png', 58, 68],
+      ['nature/tree_coconut_fruiting.png', 56, 72],
+      ['nature/tree_coconut_empty.png', 56, 72],
+      ['nature/tree_narra.png', 56, 68],
+      ['nature/tree_stump.png', 30, 26],
+      ['nature/forage_kabute.png', 24, 20],
+      ['nature/bamboo_clump.png', 36, 46],
+      ['nature/iron_ore.png', 34, 32],
+      ['nature/river_ore_node.png', 36, 34],
+    ];
+    for (const [rel, dw, dh] of resourceChecks) {
+      const png = readPngSize(rel);
+      expect(png.w, `${rel} width must be exact 2x`).toBe(dw * 2);
+      expect(png.h, `${rel} height must be exact 2x`).toBe(dh * 2);
+    }
   });
 });

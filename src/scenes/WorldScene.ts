@@ -74,7 +74,22 @@ interface AmbientMote {
   vx: number;
   vy: number;
   phase: number;
-  kind: 'pollen' | 'firefly' | 'leaf' | 'glint';
+  kind: 'pollen' | 'firefly' | 'leaf' | 'glint' | 'current';
+}
+
+interface GlowHaloEntry {
+  img: Phaser.GameObjects.Image;
+  baseAlpha: number;
+  baseSize: number;
+  phase: number;
+}
+
+interface WaterRippleEntry {
+  img: Phaser.GameObjects.Image;
+  baseW: number;
+  baseH: number;
+  phase: number;
+  speed: number;
 }
 
 interface WorldSeat {
@@ -117,6 +132,8 @@ interface AnimatedNpc {
 
 interface SwayingProp {
   img: Phaser.GameObjects.Image;
+  baseW: number;
+  baseH: number;
   phase: number;
   amp: number;
 }
@@ -157,13 +174,15 @@ export class WorldScene extends Phaser.Scene {
   private attackCooldown = 0;
   private invulnTimer = 0;
   private ambientFxTimer = 0;
+  private fishLeapTimer = 2.4;
   private cropTwinkleTimer = 0;
   private rainRippleTimer = 0;
 
   private solidRects: Phaser.Geom.Rectangle[] = [];
   private buildingSolids: Phaser.Geom.Rectangle[] = [];
   private placedBuildingObjs: Phaser.GameObjects.GameObject[] = [];
-  private glowHalos: Phaser.GameObjects.Arc[] = [];
+  private glowHalos: GlowHaloEntry[] = [];
+  private waterRipples: WaterRippleEntry[] = [];
   private portalLabels: PortalLabelEntry[] = [];
   private ambientCritters: AmbientCritter[] = [];
   private ambientMotes: AmbientMote[] = [];
@@ -241,6 +260,7 @@ export class WorldScene extends Phaser.Scene {
     this.buildingSolids = [];
     this.placedBuildingObjs = [];
     this.glowHalos = [];
+    this.waterRipples = [];
     this.portalLabels = [];
     this.ambientCritters = [];
     this.ambientMotes = [];
@@ -267,6 +287,7 @@ export class WorldScene extends Phaser.Scene {
     this.stepDustTimer = 0;
     this.dashGhostTimer = 0;
     this.ambientFxTimer = 0.2;
+    this.fishLeapTimer = 2.4;
     this.cropTwinkleTimer = 0.4;
     this.rainRippleTimer = 0.08;
 
@@ -279,7 +300,7 @@ export class WorldScene extends Phaser.Scene {
     this.cameras.main.setZoom(2);
     this.cameras.main.fadeIn(180, 32, 18, 10);
 
-    // 1. Render Base & Path Tiles (flat crisp 16-bit tilemap)
+    // 1. Render Base & Path Maps + Live Animated World Overlays
     this.buildTerrain();
 
     // 2. Render Farm Crop Plots
@@ -298,52 +319,61 @@ export class WorldScene extends Phaser.Scene {
       this.buildPlacedBuildings();
     }
 
-    // 4. Render Props (houses, trees, flowers, stones, fountain, lamps & benches with grounded shadows)
+    // 4. Render Props with 2-layer grounded shadows (Contact AO + 40-deg directional cast shadow)
+    const isAfternoon = GameBus.gsm.state.phase === 'afternoon';
+    const castShiftX = isAfternoon ? 7 : 4;
+    const castShiftY = isAfternoon ? 3 : 2;
     for (const p of this.zoneDef.props) {
       const x = p.tx * 16 + 8;
       const y = p.ty * 16 + 16;
       const isHouse = p.spriteKey.startsWith('house_');
       const isFlatGrass = p.spriteKey.startsWith('flora_grass');
-      const isDock = p.spriteKey === 'decor_dock';
+      const isTallTree =
+        p.spriteKey === 'flora_mango_tree' ||
+        p.spriteKey.startsWith('nature_tree_') ||
+        p.spriteKey === 'nature_bamboo';
       if (isHouse) {
         this.add
-          .image(x, y - 2, 'fx_shadow')
-          .setDisplaySize(Math.round(p.w * 0.9), 11)
+          .image(x, y + 3, 'fx_dirt_apron')
+          .setDisplaySize(Math.round(p.w * 0.72), 20)
           .setAlpha(0.55)
-          .setDepth(Math.max(1, y - 2));
+          .setDepth(1);
+        this.add
+          .image(x + Math.round(castShiftX * 0.6), y + 1, 'fx_building_shadow')
+          .setDisplaySize(Math.round(p.w * 0.94), 19)
+          .setAlpha(0.84)
+          .setDepth(Math.max(1, y - 3));
       } else if (
-        !isDock &&
-        p.spriteKey !== 'decor_fiesta_arch' &&
-        (p.solid ||
-          p.spriteKey === 'decor_bench' ||
-          p.spriteKey === 'decor_lamp' ||
-          p.spriteKey === 'decor_fountain' ||
-          p.spriteKey === 'decor_scarecrow' ||
-          p.spriteKey === 'decor_banga' ||
-          p.spriteKey === 'decor_marigold' ||
-          p.spriteKey === 'decor_barrels' ||
-          p.spriteKey === 'decor_sign' ||
-          p.spriteKey === 'decor_fern_rock' ||
-          (p.spriteKey.startsWith('flora_') && !isFlatGrass))
+        p.solid ||
+        p.spriteKey === 'decor_bench' ||
+        p.spriteKey === 'decor_lamp' ||
+        p.spriteKey === 'decor_fountain' ||
+        p.spriteKey === 'decor_scarecrow' ||
+        p.spriteKey === 'decor_banga' ||
+        p.spriteKey === 'decor_marigold' ||
+        p.spriteKey === 'decor_barrels' ||
+        p.spriteKey === 'decor_sign' ||
+        p.spriteKey === 'decor_fern_rock' ||
+        (p.spriteKey.startsWith('flora_') && !isFlatGrass)
       ) {
         const shW =
           p.spriteKey === 'flora_bamboo_lantern' || p.spriteKey === 'decor_lamp'
             ? 14
-            : p.spriteKey === 'flora_mango_tree'
+            : isTallTree
               ? 36
-              : p.spriteKey === 'decor_fountain'
-                ? Math.round(p.w * 0.88)
-                : Math.min(Math.round(p.w * 0.78), 38);
-        const shH =
-          p.spriteKey === 'flora_mango_tree' || p.spriteKey === 'decor_fountain'
-            ? 10
-            : p.spriteKey === 'flora_bamboo_lantern' || p.spriteKey === 'decor_lamp'
-              ? 6
-              : 8;
+              : Math.min(Math.round(p.w * 0.78), 38);
+        const shH = isTallTree ? 10 : p.spriteKey === 'flora_bamboo_lantern' ? 6 : 8;
+        if (isTallTree || p.spriteKey === 'decor_bench' || p.spriteKey === 'flora_bamboo_lantern') {
+          this.add
+            .image(x + castShiftX, y + castShiftY, 'fx_cast_shadow')
+            .setDisplaySize(Math.round(shW * 1.18), Math.round(shH * 1.25))
+            .setAlpha(0.75)
+            .setDepth(Math.max(1, y - 3));
+        }
         this.add
           .image(x, y - 1, 'fx_shadow')
           .setDisplaySize(shW, shH)
-          .setAlpha(0.6)
+          .setAlpha(0.72)
           .setDepth(Math.max(1, y - 2));
       }
       const img = this.add.image(x, y, p.spriteKey).setOrigin(0.5, 1);
@@ -355,7 +385,6 @@ export class WorldScene extends Phaser.Scene {
         p.spriteKey === 'nature_bamboo' ||
         p.spriteKey === 'decor_reeds' ||
         p.spriteKey === 'decor_hibiscus' ||
-        p.spriteKey === 'decor_fiesta_arch' ||
         p.spriteKey.startsWith('flora_grass') ||
         p.spriteKey === 'flora_fern' ||
         p.spriteKey === 'flora_mango_tree' ||
@@ -367,23 +396,21 @@ export class WorldScene extends Phaser.Scene {
       ) {
         this.swayingProps.push({
           img,
+          baseW: p.w,
+          baseH: p.h,
           phase: x * 0.04 + y * 0.02,
           amp:
             p.spriteKey === 'decor_reeds' || p.spriteKey.startsWith('flora_grass')
-              ? 0.048
-              : p.spriteKey === 'decor_fiesta_arch'
-                ? 0.012
-                : p.spriteKey === 'flora_mango_tree'
-                  ? 0.018
-                  : 0.026,
+              ? 0.03
+              : p.spriteKey === 'flora_mango_tree'
+                ? 0.015
+                : 0.022,
         });
       }
       if (p.spriteKey === 'flora_bamboo_lantern') {
-        const halo = this.add.circle(x + 3, y - p.h * 0.62, 18, 0xffca54, 0.14).setDepth(y + 12);
-        this.glowHalos.push(halo);
+        this.addWarmGlow(x + 3, y - p.h * 0.62, 46, y + 14, 0xffcc62, 0.26);
       } else if (p.spriteKey === 'decor_lamp') {
-        const halo = this.add.circle(x, y - p.h * 0.78, 24, 0xffcf60, 0.16).setDepth(y + 20);
-        this.glowHalos.push(halo);
+        this.addWarmGlow(x, y - p.h * 0.78, 56, y + 20, 0xffd275, 0.28);
       } else if (p.spriteKey === 'decor_fountain') {
         this.animatedWorldSprites.push({
           img,
@@ -619,6 +646,48 @@ export class WorldScene extends Phaser.Scene {
 
       for (const ov of this.zoneDef.foregroundOverlays ?? []) {
         this.add.image(ov.x, ov.y, ov.key).setOrigin(0, 0).setDisplaySize(ov.w, ov.h).setDepth(ov.depth);
+      }
+
+      // Live animated painted-world overlays (exact pixel coordinates measured on 768x512 grids!)
+      if (this.zoneDef.mapKey === 'map_plaza') {
+        // 1. Live 4-frame Nano Banana Forge Fire nestled inside Panday Blacksmith hearth arch
+        const fireImg = this.add
+          .image(658, 154, 'fx_fire_0')
+          .setOrigin(0.5, 1)
+          .setDisplaySize(22, 20)
+          .setDepth(162);
+        this.animatedWorldSprites.push({
+          img: fireImg,
+          prefix: 'fx_fire_',
+          frames: 4,
+          fps: 9.5,
+        });
+        this.addWarmGlow(658, 146, 78, 180, 0xff8633, 0.34);
+        this.chimneyEmitters.push({ x: 658, y: 34, depth: 820, timer: 0.3 });
+
+        // 2. Four wrought-iron plaza streetlamps with BlendModes.ADD radial light pools
+        this.addWarmGlow(248, 152, 58, 220, 0xffd275, 0.28);
+        this.addWarmGlow(519, 152, 58, 220, 0xffd275, 0.28);
+        this.addWarmGlow(248, 336, 58, 390, 0xffd275, 0.28);
+        this.addWarmGlow(519, 336, 58, 390, 0xffd275, 0.28);
+
+        // 3. Grand 3-Tier Stone Fountain animated ripples & water jet sparkle
+        this.addWaterRipple(384, 224, 22, 9, 240, 0.0, 1.5);
+        this.addWaterRipple(358, 268, 24, 10, 280, 1.2, 1.3);
+        this.addWaterRipple(410, 268, 24, 10, 280, 2.6, 1.3);
+        this.addWaterRipple(384, 282, 34, 13, 290, 4.0, 1.1);
+      } else if (this.zoneDef.mapKey === 'map_farm') {
+        // Cozy Karinderya serving-window lanterns + gentle kitchen smoke wisps + banga jar water glint
+        this.addWarmGlow(166, 152, 48, 190, 0xffcf6e, 0.26);
+        this.addWarmGlow(218, 152, 48, 190, 0xffcf6e, 0.26);
+        this.chimneyEmitters.push({ x: 298, y: 54, depth: 260, timer: 0.7 });
+        this.addWaterRipple(306, 180, 8, 3, 190, 0.4, 1.1);
+      } else if (this.zoneDef.mapKey === 'map_river') {
+        // Pulsing concentric water ripples around the 4 submerged wooden pier pilings
+        this.addWaterRipple(334, 412, 18, 8, 2.2, 0.0, 1.2);
+        this.addWaterRipple(434, 412, 18, 8, 2.2, 1.6, 1.2);
+        this.addWaterRipple(330, 474, 22, 9, 2.2, 0.8, 1.0);
+        this.addWaterRipple(436, 474, 22, 9, 2.2, 2.4, 1.0);
       }
       return;
     }
@@ -938,7 +1007,7 @@ export class WorldScene extends Phaser.Scene {
               frames: 4,
               fps: 9.5,
             });
-            this.glowHalos.push(this.add.circle(fireX, fireY - 6, 30, 0xff7a2f, 0.18).setDepth(y + 18));
+            this.addWarmGlow(fireX, fireY - 6, 72, y + 18, 0xff7a2f, 0.34);
             this.chimneyEmitters.push({
               x: x + dw * 0.21,
               y: y - dh * 0.94,
@@ -947,10 +1016,8 @@ export class WorldScene extends Phaser.Scene {
             });
           } else if (lm.spriteKey === 'building_eatery') {
             // Warm glowing Karinderya serving-window lanterns & cozy cooking chimney smoke
-            this.glowHalos.push(
-              this.add.circle(x - dw * 0.26, y - dh * 0.34, 18, 0xffcc5c, 0.14).setDepth(y + 14),
-              this.add.circle(x - dw * 0.12, y - dh * 0.34, 18, 0xffcc5c, 0.14).setDepth(y + 14)
-            );
+            this.addWarmGlow(x - dw * 0.26, y - dh * 0.34, 46, y + 14, 0xffcc5c, 0.26);
+            this.addWarmGlow(x - dw * 0.12, y - dh * 0.34, 46, y + 14, 0xffcc5c, 0.26);
             this.chimneyEmitters.push({
               x: x + dw * 0.3,
               y: y - dh * 0.94,
@@ -967,6 +1034,46 @@ export class WorldScene extends Phaser.Scene {
         this.solidRects.push(new Phaser.Geom.Rectangle(x - bw / 2, y - bh, bw, bh));
       }
     }
+  }
+
+  private addWarmGlow(
+    x: number,
+    y: number,
+    size: number,
+    depth: number,
+    tint = 0xffcf6e,
+    baseAlpha = 0.26
+  ): void {
+    const img = this.add
+      .image(x, y, 'fx_light_glow')
+      .setDisplaySize(size, size)
+      .setTint(tint)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(baseAlpha)
+      .setDepth(depth);
+    this.glowHalos.push({
+      img,
+      baseAlpha,
+      baseSize: size,
+      phase: x * 0.03 + y * 0.02,
+    });
+  }
+
+  private addWaterRipple(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    depth: number,
+    phase: number,
+    speed: number
+  ): void {
+    const img = this.add
+      .image(x, y, 'fx_water_ripple')
+      .setDisplaySize(w, h)
+      .setAlpha(0.55)
+      .setDepth(depth);
+    this.waterRipples.push({ img, baseW: w, baseH: h, phase, speed });
   }
 
   private buildWorldSeats(): void {
@@ -1076,6 +1183,7 @@ export class WorldScene extends Phaser.Scene {
     this.buildingSolids = [];
     if (this.zoneDef.id !== 'farm') return;
 
+    const isAfternoon = GameBus.gsm.state.phase === 'afternoon';
     this.lastBuildingCount = GameBus.gsm.state.buildings.length;
     for (const b of GameBus.gsm.state.buildings) {
       const def = FARM_BUILDINGS[b.kind];
@@ -1086,9 +1194,11 @@ export class WorldScene extends Phaser.Scene {
         .image(cx, by + 4, 'fx_dirt_apron')
         .setDisplaySize(def.tileW * 16 + 10, b.kind === 'well' ? 18 : 26)
         .setDepth(1);
+      const shadowKey = b.kind === 'well' ? 'fx_shadow' : 'fx_building_shadow';
       const shadow = this.add
-        .image(cx, by - 2, 'fx_shadow')
-        .setDisplaySize(def.displayW * 0.88, Math.min(18, def.displayH * 0.24))
+        .image(cx + (isAfternoon ? 5 : 3), by - 1, shadowKey)
+        .setDisplaySize(def.displayW * 0.92, b.kind === 'well' ? 12 : 18)
+        .setAlpha(0.84)
         .setDepth(Math.max(2, by - 2));
       const sprite = this.add
         .image(cx, by, def.spriteKey)
@@ -1262,10 +1372,10 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private buildAtmosphere(worldW: number, worldH: number): void {
-    // 1. Crisp day-phase grading (zero milky wash in morning so pixel art stays vivid!)
+    // 1. Cohesive day-phase color grading + ADD-mode evening light boost
     const phase = GameBus.gsm.state.phase;
-    const tintColor = phase === 'morning' ? 0xfff3cf : phase === 'afternoon' ? 0xffbe66 : 0x4b2a5a;
-    const tintAlpha = phase === 'morning' ? 0 : phase === 'afternoon' ? 0.045 : 0.14;
+    const tintColor = phase === 'morning' ? 0xfff3cf : phase === 'afternoon' ? 0xffb85c : 0x24163d;
+    const tintAlpha = phase === 'morning' ? 0 : phase === 'afternoon' ? 0.055 : 0.22;
     if (tintAlpha > 0) {
       this.add
         .rectangle(480, 270, 960, 540, tintColor, tintAlpha)
@@ -1274,7 +1384,9 @@ export class WorldScene extends Phaser.Scene {
     }
     if (phase === 'evening') {
       for (const halo of this.glowHalos) {
-        halo.setScale(1.25).setAlpha(halo.alpha * 1.45);
+        halo.baseAlpha = Math.min(0.88, halo.baseAlpha * 1.9);
+        halo.baseSize = Math.round(halo.baseSize * 1.32);
+        halo.img.setDisplaySize(halo.baseSize, halo.baseSize).setAlpha(halo.baseAlpha);
       }
     }
 
@@ -1343,27 +1455,11 @@ export class WorldScene extends Phaser.Scene {
         });
       }
     } else if (this.zoneDef.id === 'forest') {
-      // Soft feathered diagonal canopy dappled sunlight (nested ellipses avoid hard rectangle borders)
-      const shafts = [
-        { x: 185, y: 230, w: 86, h: 460 },
-        { x: 415, y: 250, w: 100, h: 490 },
-        { x: 605, y: 220, w: 78, h: 450 },
-      ];
-      for (const s of shafts) {
-        this.add
-          .ellipse(s.x, s.y, s.w, s.h, 0xfff3be, 0.028)
-          .setRotation(-0.48)
-          .setDepth(8500);
-        this.add
-          .ellipse(s.x, s.y, s.w * 0.56, s.h * 0.78, 0xfff7d4, 0.024)
-          .setRotation(-0.48)
-          .setDepth(8501);
-      }
-      // Drifting green leaves
-      for (let i = 0; i < 10; i++) {
+      // forest_map already has rich hand-painted sunlit god-rays — layer drifting leaves & ADD fireflies
+      for (let i = 0; i < 12; i++) {
         const lx = Phaser.Math.Between(90, worldW - 90);
         const ly = Phaser.Math.Between(80, worldH - 120);
-        const leaf = this.add.image(lx, ly, 'fx_leaf').setDisplaySize(6, 4).setAlpha(0.72).setDepth(9100);
+        const leaf = this.add.image(lx, ly, 'fx_leaf').setDisplaySize(6, 4).setAlpha(0.75).setDepth(9100);
         this.ambientMotes.push({
           obj: leaf,
           baseX: lx,
@@ -1374,15 +1470,16 @@ export class WorldScene extends Phaser.Scene {
           kind: 'leaf',
         });
       }
-      // Gently pulsing pale-gold fireflies
-      for (let i = 0; i < 10; i++) {
+      // Gently pulsing warm-gold fireflies with additive bloom
+      for (let i = 0; i < 12; i++) {
         const fx = Phaser.Math.Between(100, worldW - 100);
         const fy = Phaser.Math.Between(120, worldH - 96);
         const sp = this.add
           .image(fx, fy, 'fx_sparkle')
           .setDisplaySize(5, 5)
           .setTint(0xffe88c)
-          .setAlpha(0.6)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setAlpha(0.65)
           .setDepth(9300);
         this.ambientMotes.push({
           obj: sp,
@@ -1395,12 +1492,30 @@ export class WorldScene extends Phaser.Scene {
         });
       }
     } else if (this.zoneDef.id === 'river') {
-      // Shimmering pixel water glints across the turquoise river
+      // Flowing translucent river current shimmer bars drifting gently west-to-east
+      for (let i = 0; i < 18; i++) {
+        const cx = Phaser.Math.Between(24, worldW - 24);
+        const cy = Phaser.Math.Between(368, 502);
+        const bar = this.add
+          .rectangle(cx, cy, Phaser.Math.Between(10, 22), 2, 0xd8f8ff, 0.36)
+          .setDepth(1.4);
+        this.ambientMotes.push({
+          obj: bar,
+          baseX: cx,
+          baseY: cy,
+          vx: 7 + Math.random() * 6,
+          vy: 0,
+          phase: Math.random() * Math.PI * 2,
+          kind: 'current',
+        });
+      }
+      // Shimmering pixel water sun-glints across the turquoise river
       for (let i = 0; i < 14; i++) {
-        const gx = Phaser.Math.Between(48, worldW - 48);
-        const gy = Phaser.Math.Between(23 * 16, 30 * 16);
+        let gx = Phaser.Math.Between(48, worldW - 48);
+        if (gx > 324 && gx < 444) gx = gx < 384 ? gx - 96 : gx + 96;
+        const gy = Phaser.Math.Between(372, 496);
         const g = this.add
-          .rectangle(gx, gy, Phaser.Math.Between(3, 6), 2, 0xe8fbff, 0.55)
+          .rectangle(gx, gy, Phaser.Math.Between(3, 6), 2, 0xf2fdff, 0.58)
           .setDepth(1.5);
         this.ambientMotes.push({
           obj: g,
@@ -1412,17 +1527,16 @@ export class WorldScene extends Phaser.Scene {
           kind: 'glint',
         });
       }
-      // Subtle shoreline wave glints
-      for (let i = 0; i < 6; i++) {
-        const sx = 80 + i * 116;
-        const g = this.add.rectangle(sx, 22.3 * 16, 10, 2, 0xffffff, 0.45).setDepth(1.5);
+      // Subtle shoreline foam pulse glints on left & right of pier
+      for (const sx of [96, 178, 256, 510, 594, 676]) {
+        const g = this.add.rectangle(sx, 360, 12, 2, 0xffffff, 0.48).setDepth(1.5);
         this.ambientMotes.push({
           obj: g,
           baseX: sx,
-          baseY: 22.3 * 16,
+          baseY: 360,
           vx: 0,
           vy: 0,
-          phase: i * 1.1,
+          phase: sx * 0.02,
           kind: 'glint',
         });
       }
@@ -1517,6 +1631,10 @@ export class WorldScene extends Phaser.Scene {
     const weaponTier = GameBus.gsm.state.upgrades.weapon;
     const treeHits = weaponTier === 1 ? 4 : weaponTier === 2 ? 3 : 2;
 
+    const isAfternoon = GameBus.gsm.state.phase === 'afternoon';
+    const castShiftX = isAfternoon ? 7 : 4;
+    const castShiftY = isAfternoon ? 3 : 2;
+
     for (const sp of this.zoneDef.forageSpawns) {
       if (sp.rainOnly && !isRainy) continue;
 
@@ -1525,13 +1643,14 @@ export class WorldScene extends Phaser.Scene {
         const depleted = regrow > 0;
         const x = sp.tx * 16 + 8;
         const y = sp.ty * 16 + 15;
+        this.add.image(x + castShiftX, y + castShiftY, 'fx_cast_shadow').setDisplaySize(32, 11).setAlpha(0.7).setDepth(y - 3);
         const shadow = this.add.image(x, y + 1, 'fx_shadow').setDisplaySize(26, 8).setDepth(y - 2);
         const sprite = this.add
           .image(x, y, depleted ? 'nature_tree_banana_empty' : 'nature_tree_banana_fruiting')
           .setOrigin(0.5, 0.92)
           .setDisplaySize(54, 64)
           .setDepth(y);
-        this.swayingProps.push({ img: sprite, phase: x * 0.05 + y * 0.03, amp: 0.025 });
+        this.swayingProps.push({ img: sprite, baseW: 54, baseH: 64, phase: x * 0.05 + y * 0.03, amp: 0.018 });
         const solidRect = new Phaser.Geom.Rectangle(x - 7, y - 10, 14, 10);
         this.solidRects.push(solidRect);
         this.nodes.push({
@@ -1567,13 +1686,14 @@ export class WorldScene extends Phaser.Scene {
           : depleted
             ? 'nature_tree_coconut_empty'
             : 'nature_tree_coconut_fruiting';
+        this.add.image(x + castShiftX, y + castShiftY, 'fx_cast_shadow').setDisplaySize(36, 12).setAlpha(0.72).setDepth(y - 3);
         const shadow = this.add.image(x, y + 1, 'fx_shadow').setDisplaySize(28, 9).setDepth(y - 2);
         const sprite = this.add
           .image(x, y, tex)
           .setOrigin(0.5, 0.92)
           .setDisplaySize(dw, dh)
           .setDepth(y);
-        this.swayingProps.push({ img: sprite, phase: x * 0.05 + y * 0.03, amp: isTamarind ? 0.018 : 0.028 });
+        this.swayingProps.push({ img: sprite, baseW: dw, baseH: dh, phase: x * 0.05 + y * 0.03, amp: isTamarind ? 0.015 : 0.02 });
         const solidRect = new Phaser.Geom.Rectangle(x - 7, y - 10, 14, 10);
         this.solidRects.push(solidRect);
         this.nodes.push({
@@ -1629,6 +1749,9 @@ export class WorldScene extends Phaser.Scene {
         const depleted = regrow > 0;
         const x = sp.tx * 16 + 8;
         const y = sp.ty * 16 + 15;
+        if (!depleted) {
+          this.add.image(x + castShiftX, y + castShiftY + 1, 'fx_cast_shadow').setDisplaySize(40, 13).setAlpha(0.74).setDepth(y - 3);
+        }
         const shadow = this.add
           .image(x, y + 2, 'fx_shadow')
           .setDisplaySize(depleted ? 22 : 34, depleted ? 7 : 10)
@@ -1640,7 +1763,7 @@ export class WorldScene extends Phaser.Scene {
           .setDepth(y);
         let solidRect: Phaser.Geom.Rectangle | undefined;
         if (!depleted) {
-          this.swayingProps.push({ img: sprite, phase: x * 0.04 + y * 0.02, amp: 0.018 });
+          this.swayingProps.push({ img: sprite, baseW: 56, baseH: 68, phase: x * 0.04 + y * 0.02, amp: 0.015 });
           solidRect = new Phaser.Geom.Rectangle(x - 8, y - 12, 16, 12);
           this.solidRects.push(solidRect);
         }
@@ -1746,21 +1869,35 @@ export class WorldScene extends Phaser.Scene {
       for (const wt of this.waterTiles) wt.img.setTexture(tex, wt.frame).setDisplaySize(16, 16);
     }
 
-    // Gentle tropical breeze sway on palms, bananas, bamboo, hibiscus, and reeds
+    // Pixel-safe gentle tropical breeze breathing (zero runtime rotation = zero mixel shimmer!)
     for (let i = this.swayingProps.length - 1; i >= 0; i--) {
       const sp = this.swayingProps[i];
       if (!sp.img.active) {
         this.swayingProps.splice(i, 1);
         continue;
       }
-      sp.img.setRotation(Math.sin(this.animTime * 1.7 + sp.phase) * sp.amp);
+      const wave = Math.sin(this.animTime * 1.7 + sp.phase);
+      sp.img.setDisplaySize(
+        Math.round(sp.baseW * (1 + wave * sp.amp * 0.7)),
+        Math.round(sp.baseH * (1 - wave * sp.amp * 0.45))
+      );
     }
 
-    // Gentle warm lantern/hearth glow pulse
+    // Organic BlendModes.ADD warm lantern, window & forge hearth light-pool flicker
     for (let i = 0; i < this.glowHalos.length; i++) {
-      const base = this.zoneDef.id === 'farm' ? 0.12 : 0.14;
-      const eveningBoost = GameBus.gsm.state.phase === 'evening' ? 1.4 : 1;
-      this.glowHalos[i].setAlpha((base + Math.sin(this.animTime * 3.6 + i * 1.4) * 0.04) * eveningBoost);
+      const h = this.glowHalos[i];
+      const pulse = Math.sin(this.animTime * 3.8 + h.phase);
+      h.img.setAlpha(Math.max(0.06, h.baseAlpha + pulse * 0.045));
+      const sz = Math.round(h.baseSize * (0.96 + pulse * 0.05));
+      h.img.setDisplaySize(sz, sz);
+    }
+
+    // Pulsing concentric pixel water ripples (Plaza Fountain basins, Banga jar & River pier pilings)
+    for (const r of this.waterRipples) {
+      const cycle = ((this.animTime * r.speed + r.phase) % (Math.PI * 2)) / (Math.PI * 2);
+      const scale = 0.65 + cycle * 0.65;
+      r.img.setDisplaySize(Math.round(r.baseW * scale), Math.round(r.baseH * scale));
+      r.img.setAlpha(Math.sin(cycle * Math.PI) * 0.68);
     }
 
     // Living-world butterflies & dragonflies
@@ -1773,19 +1910,28 @@ export class WorldScene extends Phaser.Scene {
       c.img.setTexture(Math.floor(this.animTime * c.flapSpeed + c.phase) % 2 === 0 ? 'fx_butterfly_0' : 'fx_butterfly_1');
     }
 
-    // Living-world pollen, fireflies, leaves & shimmering river water glints
+    // Living-world pollen, fireflies, leaves, shimmering glints & flowing river current bars
     for (const m of this.ambientMotes) {
-      if (m.kind === 'glint') {
-        m.obj.setAlpha(0.15 + (Math.sin(this.animTime * 2.8 + m.phase) + 1) * 0.34);
+      if (m.kind === 'current') {
+        const span = 736;
+        const cx = 16 + (((m.baseX + this.animTime * m.vx) % span) + span) % span;
+        m.obj.x = Math.round(cx);
+        m.obj.y = m.baseY;
+        // Fade cleanly behind the wooden pier deck (x: 332..436, y: 354..468)
+        const behindDock = cx > 326 && cx < 442 && m.baseY > 352 && m.baseY < 470;
+        const shimmer = 0.14 + (Math.sin(this.animTime * 2.2 + m.phase) + 1) * 0.16;
+        m.obj.setAlpha(behindDock ? 0 : shimmer);
+      } else if (m.kind === 'glint') {
+        m.obj.setAlpha(0.16 + (Math.sin(this.animTime * 2.8 + m.phase) + 1) * 0.34);
       } else if (m.kind === 'firefly') {
         m.obj.x = m.baseX + Math.sin(this.animTime * m.vx + m.phase) * 14;
         m.obj.y = m.baseY + Math.cos(this.animTime * m.vy + m.phase) * 10;
-        m.obj.setAlpha(0.14 + (Math.sin(this.animTime * 3.2 + m.phase) + 1) * 0.36);
+        m.obj.setAlpha(0.18 + (Math.sin(this.animTime * 3.2 + m.phase) + 1) * 0.42);
       } else if (m.kind === 'leaf') {
         const drop = (this.animTime * 10 * m.vy + m.phase * 12) % 48;
         m.obj.x = m.baseX + Math.sin(this.animTime * 1.6 + m.phase) * 12;
         m.obj.y = m.baseY + drop;
-        m.obj.setAlpha(drop > 38 ? (48 - drop) / 14 : 0.72);
+        m.obj.setAlpha(drop > 38 ? (48 - drop) / 14 : 0.75);
       } else {
         m.obj.x = m.baseX + Math.sin(this.animTime * m.vx + m.phase) * 10;
         m.obj.y = m.baseY + Math.cos(this.animTime * m.vy + m.phase) * 7;
@@ -1793,16 +1939,10 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // Animated world overlays (Blacksmith forge flames & Plaza fountain water cascade)
+    // Animated world overlays (Blacksmith 4-frame forge flames)
     for (const aw of this.animatedWorldSprites) {
       const f = Math.floor(this.animTime * aw.fps) % aw.frames;
       aw.img.setTexture(`${aw.prefix}${f}`);
-    }
-
-    // Subtle organic lantern & forge glow flicker
-    for (let i = 0; i < this.glowHalos.length; i++) {
-      const h = this.glowHalos[i];
-      h.setScale(0.94 + Math.sin(this.animTime * 4.2 + i * 1.7) * 0.08);
     }
 
     // Cozy drifting pixel chimney smoke puffs (Eatery & Blacksmith)
@@ -1829,36 +1969,87 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // Plaza fountain droplets & blacksmith forge ember sparks
+    // Plaza grand fountain cascading droplets & blacksmith forge ember sparks
     this.ambientFxTimer -= dt;
     if (this.ambientFxTimer <= 0) {
       if (this.zoneDef.id === 'plaza') {
-        this.ambientFxTimer = 0.28;
-        // Central fountain sparkle splash
-        const fx = 24 * 16 + Phaser.Math.Between(-14, 14);
-        const fy = 17.2 * 16 + Phaser.Math.Between(-5, 5);
-        const drop = this.add.rectangle(fx, fy, 2, 2, 0xd8f6ff, 0.88).setDepth(fy + 20);
+        this.ambientFxTimer = 0.22;
+        // Grand 3-tier fountain sparkling water drops & top plume flecks
+        const isTopPlume = Math.random() < 0.4;
+        const fx = isTopPlume ? 384 + Phaser.Math.Between(-5, 5) : 384 + Phaser.Math.Between(-28, 28);
+        const fy = isTopPlume ? 206 + Phaser.Math.Between(-3, 4) : 268 + Phaser.Math.Between(-10, 12);
+        const drop = this.add.rectangle(fx, fy, 2, 2, 0xe4faff, 0.9).setDepth(fy + 30);
         this.tweens.add({
           targets: drop,
           y: fy - Phaser.Math.Between(5, 11),
           alpha: 0,
-          duration: 420,
+          duration: 380,
           onComplete: () => drop.destroy(),
         });
-        // Blacksmith forge hearth ember spark
-        const bx = 39.2 * 16 + Phaser.Math.Between(-4, 4);
-        const by = 10.2 * 16;
-        const ember = this.add.rectangle(bx, by, 2, 2, Math.random() < 0.5 ? 0xffbe55 : 0xff732b, 0.92).setDepth(by + 60);
-        this.tweens.add({
-          targets: ember,
-          y: by - Phaser.Math.Between(12, 22),
-          x: bx + Phaser.Math.Between(-4, 4),
-          alpha: 0,
-          duration: 620,
-          onComplete: () => ember.destroy(),
-        });
+        // Blacksmith hearth rising ember spark (aligned to painted brick arch at x=658, y=148)
+        if (Math.random() < 0.72) {
+          const bx = 658 + Phaser.Math.Between(-6, 6);
+          const by = 148;
+          const ember = this.add
+            .rectangle(bx, by, 2, 2, Math.random() < 0.5 ? 0xffcb5c : 0xff732b, 0.92)
+            .setDepth(182);
+          this.tweens.add({
+            targets: ember,
+            y: by - Phaser.Math.Between(12, 22),
+            x: bx + Phaser.Math.Between(-4, 4),
+            alpha: 0,
+            duration: 620,
+            onComplete: () => ember.destroy(),
+          });
+        }
       } else {
         this.ambientFxTimer = 1.0;
+      }
+    }
+
+    // Occasional leaping silver river fish & splash ring on Riverbank!
+    if (this.zoneDef.id === 'river') {
+      this.fishLeapTimer -= dt;
+      if (this.fishLeapTimer <= 0) {
+        this.fishLeapTimer = 3.2 + Math.random() * 2.8;
+        const leftSide = Math.random() < 0.5;
+        const fx = leftSide ? Phaser.Math.Between(130, 275) : Phaser.Math.Between(495, 640);
+        const fy = Phaser.Math.Between(408, 476);
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        const fish = this.add.image(fx, fy, 'fx_fish').setFlipX(dir < 0).setDepth(3.5).setAlpha(0.95);
+        this.tweens.add({
+          targets: fish,
+          x: fx + dir * 20,
+          y: fy - 14,
+          duration: 280,
+          ease: 'Sine.Out',
+          onComplete: () => {
+            this.tweens.add({
+              targets: fish,
+              x: fx + dir * 36,
+              y: fy + 2,
+              alpha: 0,
+              duration: 260,
+              ease: 'Sine.In',
+              onComplete: () => {
+                fish.destroy();
+                const splash = this.add
+                  .image(fx + dir * 36, fy + 2, 'fx_water_ripple')
+                  .setDisplaySize(10, 5)
+                  .setAlpha(0.85)
+                  .setDepth(3);
+                this.tweens.add({
+                  targets: splash,
+                  displayWidth: 24,
+                  displayHeight: 11,
+                  alpha: 0,
+                  duration: 520,
+                  onComplete: () => splash.destroy(),
+                });
+              },
+            });
+          },
+        });
       }
     }
 
@@ -2157,15 +2348,21 @@ export class WorldScene extends Phaser.Scene {
     this.player.setDepth(this.player.y);
   }
 
-  private spawnDustPuff(x: number, y: number, color = 0xe8d4ad): void {
-    const puff = this.add.circle(x, y, Phaser.Math.Between(2, 3), color, 0.72).setDepth(y - 2);
+  private spawnDustPuff(x: number, y: number, color?: number): void {
+    const surfaceColor =
+      color ??
+      (this.zoneDef.id === 'river' && y > 210
+        ? 0xf4ddb0
+        : this.zoneDef.id === 'forest'
+          ? 0xc4bc8a
+          : 0xe6cf9f);
+    const sz = Phaser.Math.Between(2, 3);
+    const puff = this.add.rectangle(Math.round(x), Math.round(y), sz, sz, surfaceColor, 0.72).setDepth(y - 2);
     this.tweens.add({
       targets: puff,
-      y: y - 5,
-      scaleX: 1.6,
-      scaleY: 1.6,
+      y: Math.round(y - 4),
       alpha: 0,
-      duration: 280,
+      duration: 260,
       onComplete: () => puff.destroy(),
     });
   }
@@ -2965,7 +3162,6 @@ export class WorldScene extends Phaser.Scene {
 
       const moving = Math.hypot(a.dirX, a.dirY) > 0.1;
       let hopY = 0;
-      let rot = 0;
       let sx = 1;
       let sy = 1;
       let frame = 0;
@@ -2999,9 +3195,9 @@ export class WorldScene extends Phaser.Scene {
       }
 
       a.sprite.setFrame(frame);
-      a.sprite.setPosition(nx, ny - hopY).setDepth(ny);
-      a.sprite.setDisplaySize(a.baseSize * sx, a.baseSize * sy);
-      a.sprite.setRotation(rot);
+      a.sprite.setPosition(nx, ny - Math.round(hopY)).setDepth(ny);
+      a.sprite.setDisplaySize(Math.round(a.baseSize * sx), Math.round(a.baseSize * sy));
+      a.sprite.setRotation(0);
       if (Math.abs(a.dirX) > 0.1) a.sprite.setFlipX(a.dirX < 0);
       const shW = a.data.species === 'chicken' ? 14 : 24;
       const shH = a.data.species === 'chicken' ? 5 : 8;
@@ -3113,7 +3309,6 @@ export class WorldScene extends Phaser.Scene {
       let frame = 0;
       let sx = 1;
       let sy = 1;
-      let rot = 0;
       let shakeX = 0;
       let originY = 0.85;
 
@@ -3133,7 +3328,7 @@ export class WorldScene extends Phaser.Scene {
           originY = 0.85 + Math.abs(Math.sin(this.animTime * 14 + e.phase)) * 0.14;
         } else if (e.species === 'river_crab') {
           frame = Math.floor(this.animTime * 10 + e.phase) % 5;
-          rot = Math.sin(this.animTime * 12 + e.phase) * 0.05;
+          originY = 0.85 + Math.abs(Math.sin(this.animTime * 12 + e.phase)) * 0.04;
         } else {
           frame = Math.floor(this.animTime * 9 + e.phase) % 5;
           originY = 0.85 + Math.abs(Math.sin(this.animTime * 10 + e.phase)) * 0.06;
@@ -3154,8 +3349,8 @@ export class WorldScene extends Phaser.Scene {
       e.sprite.setFrame(frame);
       e.sprite.setOrigin(0.5, originY);
       e.sprite.setPosition(nx + shakeX, ny).setDepth(ny);
-      e.sprite.setDisplaySize(e.baseSize * sx, e.baseSize * sy);
-      e.sprite.setRotation(rot);
+      e.sprite.setDisplaySize(Math.round(e.baseSize * sx), Math.round(e.baseSize * sy));
+      e.sprite.setRotation(0);
       if (Math.abs(e.vx) > 2 && e.species !== 'river_crab') e.sprite.setFlipX(e.vx < 0);
       e.shadow.setPosition(nx, ny + 3).setDepth(ny - 1);
       e.hpBar.setPosition(nx, ny - e.baseSize * 0.72).setDepth(ny + 20);
