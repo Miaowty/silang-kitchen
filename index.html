@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="theme-color" content="#3c2214" />
+    <meta
+      name="description"
+      content="Silang Kitchen — A cozy top-down pixel-art Filipino chef RPG with farming, livestock, hunting, blacksmithing, and cooking minigames."
+    />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Silkscreen:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <title>Silang Kitchen — Filipino Chef RPG</title>
+    <script type="module" crossorigin src="./assets/index-BUOtCqxS.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CZkjmkyW.css">
+  </head>
+  <body>
+    <main id="app">
+      <div id="game-root" aria-label="Silang Kitchen game canvas"></div>
+
+      <!-- Rotate hint for narrow portrait mobile screens -->
+      <div id="rotate-hint" class="rotate-hint" role="status" aria-live="polite">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+          <path d="M21 3v5h-5" />
+        </svg>
+        <span>Rotate to landscape for the best kitchen view</span>
+        <button id="dismiss-rotate-hint" type="button" class="btn-tiny">Got it</button>
+      </div>
+
+      <!-- Title Overlay (full-bleed art, carved-wood signboard crest in sky, quiet strip at bottom) -->
+      <section id="title-overlay" class="title-overlay" aria-label="Title screen">
+        <div class="title-crest">
+          <h1 class="title-logo">Silang Kitchen</h1>
+          <div class="title-rule" aria-hidden="true"></div>
+          <p class="title-subtitle">Grandma's coastal eatery, farm and stove</p>
+        </div>
+        <div class="title-actions">
+          <button id="btn-new-game" type="button" class="btn-primary btn-title">New Game</button>
+          <button id="btn-continue-game" type="button" class="btn-secondary btn-title" hidden>Continue</button>
+          <button id="btn-cloud-sync" type="button" class="btn-secondary btn-title">Cloud Save</button>
+          <button id="btn-title-help" type="button" class="btn-ghost btn-title">How to Play</button>
+        </div>
+      </section>
+
+      <!-- Active Gameplay HUD (Stardew-style quiet corners leaving center canvas unobstructed) -->
+      <header id="hud-top" class="hud-top" hidden aria-label="Game status">
+        <div class="hud-left-stack">
+          <div id="hud-objective" class="hud-objective" hidden aria-live="polite">
+            <span class="obj-pip" aria-hidden="true"></span>
+            <span id="hud-objective-text">Reopen Grandma's Eatery</span>
+          </div>
+
+          <div id="hud-service" class="hud-service" hidden aria-live="polite">
+            <div class="service-copy">
+              <span class="service-dot" aria-hidden="true"></span>
+              <span id="hud-service-guests">0 / 4 served</span>
+              <span class="service-sep" aria-hidden="true">·</span>
+              <span id="hud-service-holding" class="service-holding">Empty</span>
+            </div>
+            <button id="btn-autocook-service" type="button" class="btn-tiny btn-autocook" hidden>Auto-Cook (2★)</button>
+            <button id="btn-close-service" type="button" class="btn-tiny">Close</button>
+          </div>
+        </div>
+
+        <div class="hud-right-stack">
+          <div class="hud-plaque">
+            <div class="plaque-row plaque-top">
+              <span class="plaque-day">
+                <span id="hud-weather-icon" class="weather-icon" aria-hidden="true">
+                  <svg id="hud-weather-sun" class="weather-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                  </svg>
+                  <svg id="hud-weather-rain" class="weather-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden>
+                    <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" />
+                    <path d="M8 19v2M12 17v4M16 19v2" />
+                  </svg>
+                </span>
+                <span id="hud-day-text">Day 1 · Morning</span>
+              </span>
+              <span id="hud-rep" class="plaque-rep">Rep 1</span>
+            </div>
+
+            <div class="plaque-row plaque-mid">
+              <span id="hud-zone" class="plaque-zone">Farmyard</span>
+              <span id="hud-pesos" class="plaque-pesos">₱220</span>
+            </div>
+
+            <div class="plaque-meters">
+              <div class="meter" title="Stamina">
+                <span class="meter-label">STA</span>
+                <span class="meter-track"><span id="hud-stamina-fill" class="meter-fill stamina"></span></span>
+                <span id="hud-stamina-val" class="meter-num">100</span>
+              </div>
+              <div class="meter" title="Health">
+                <span class="meter-label">HP</span>
+                <span class="meter-track"><span id="hud-hp-fill" class="meter-fill hp"></span></span>
+                <span id="hud-hp-val" class="meter-num">100</span>
+              </div>
+            </div>
+          </div>
+
+          <nav class="hud-toolbar" role="toolbar" focusgroup="toolbar inline wrap" aria-label="Menu buttons">
+            <button id="btn-hud-bag" type="button" class="hud-btn" title="Bag and Recipes" aria-label="Bag and Recipes">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+                <path d="M3 6h18" />
+                <path d="M16 10a4 4 0 0 1-8 0" />
+              </svg>
+              <span>Bag</span>
+            </button>
+            <button id="btn-hud-quests" type="button" class="hud-btn" title="Story and Quests" aria-label="Story and Quests">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+                <path d="M14 2v6h6M8 13h8M8 17h6" />
+              </svg>
+              <span>Quests</span>
+            </button>
+            <button id="btn-hud-mute" type="button" class="hud-btn" title="Toggle Sound" aria-label="Toggle sound">
+              <svg id="hud-sfx-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+              </svg>
+              <svg id="hud-sfx-off" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+                <path d="m22 9-6 6M16 9l6 6" />
+              </svg>
+              <span id="hud-mute-label">SFX</span>
+            </button>
+            <button id="btn-hud-settings" type="button" class="hud-btn" title="Menu and Save" aria-label="Settings and Save">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+              <span>Menu</span>
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      <!-- Context prompt near interactive targets -->
+      <div id="hud-prompt" class="hud-prompt" hidden>
+        <span id="hud-prompt-key" class="prompt-key">E</span>
+        <span id="hud-prompt-text">Interact</span>
+      </div>
+
+      <!-- Toast notifications -->
+      <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+      <!-- Bottom Hotbar (Desktop & Quick Select — 7 slots grouped into Tools and Seeds) -->
+      <div id="hud-hotbar" class="hud-hotbar" hidden role="toolbar" focusgroup="toolbar wrap" aria-label="Tools and seeds">
+        <div class="hotbar-group" role="group" aria-label="Tools">
+          <button id="slot-hoe" type="button" class="hotbar-slot" data-slot="hoe" aria-pressed="false">
+            <span class="slot-key">1</span>
+            <img id="slot-hoe-img" class="slot-icon" src="./assets/items/tool_hoe.png" alt="" />
+            <span class="slot-name">Hoe</span>
+          </button>
+          <button id="slot-water" type="button" class="hotbar-slot" data-slot="watering_can" aria-pressed="false">
+            <span class="slot-key">2</span>
+            <img id="slot-water-img" class="slot-icon" src="./assets/items/tool_water.png" alt="" />
+            <span class="slot-name" id="slot-water-label">Can 12/12</span>
+          </button>
+          <button id="slot-axe" type="button" class="hotbar-slot" data-slot="axe" aria-pressed="false">
+            <span class="slot-key">3</span>
+            <img id="slot-axe-img" class="slot-icon" src="./assets/items/weapon_machete.png" alt="" />
+            <span class="slot-name" id="slot-axe-label">Axe</span>
+          </button>
+          <button id="slot-pickaxe" type="button" class="hotbar-slot" data-slot="pickaxe" aria-pressed="false">
+            <span class="slot-key">4</span>
+            <img id="slot-pickaxe-img" class="slot-icon" src="./assets/items/tool_hoe.png" alt="" />
+            <span class="slot-name" id="slot-pickaxe-label">Pick</span>
+          </button>
+          <button id="slot-weapon" type="button" class="hotbar-slot" data-slot="weapon" aria-pressed="false">
+            <span class="slot-key">5</span>
+            <img class="slot-icon" id="slot-weapon-img" src="./assets/items/weapon_spear.png" alt="" />
+            <span class="slot-name" id="slot-weapon-label">Spear</span>
+          </button>
+          <button id="slot-rod" type="button" class="hotbar-slot" data-slot="fishing_rod" aria-pressed="false">
+            <span class="slot-key">6</span>
+            <img class="slot-icon" id="slot-rod-img" src="./assets/items/weapon_spear.png" alt="" />
+            <span class="slot-name" id="slot-rod-label">Rod</span>
+          </button>
+        </div>
+        <span class="hotbar-sep" role="separator" aria-orientation="vertical"></span>
+        <div class="hotbar-group" role="group" aria-label="Seeds">
+          <button id="slot-seed" type="button" class="hotbar-slot" data-slot="seed" aria-pressed="false">
+            <span class="slot-key">7</span>
+            <img class="slot-icon" id="slot-seed-img" src="./assets/items/garlic.png" alt="" />
+            <span class="slot-name" id="slot-seed-label">Seeds</span>
+          </button>
+          <button id="slot-cycle-seed" type="button" class="hotbar-slot hotbar-cycle" title="Cycle Seed">
+            <span class="slot-key">Q</span>
+            <span class="slot-cycle-glyph" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m17 2 4 4-4 4" />
+                <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                <path d="m7 22-4-4 4-4" />
+                <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+              </svg>
+            </span>
+            <span class="slot-name">Next seed</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Farm Building Blueprint Placement Banner -->
+      <div id="hud-build-banner" class="hud-build-banner" hidden role="status" aria-live="polite">
+        <span class="build-badge">Blueprint</span>
+        <div class="build-copy">
+          <strong id="build-banner-title">Chicken Coop</strong>
+          <span id="build-banner-hint">Click or tap open meadow to place · WASD to pan</span>
+        </div>
+        <div class="build-actions">
+          <button id="btn-confirm-build" type="button" class="btn-success btn-build-act">Place here</button>
+          <button id="btn-cancel-build" type="button" class="btn-danger btn-build-act">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Mobile Touch Controls -->
+      <div id="touch-controls" class="touch-controls" hidden aria-label="Touch controls">
+        <div id="joystick-zone" class="joystick-zone" aria-label="Movement thumbstick">
+          <div id="joystick-base" class="joystick-base">
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+        </div>
+        <div class="touch-actions">
+          <button id="touch-dash" type="button" class="touch-btn touch-dash" aria-label="Dash">Dash</button>
+          <button id="touch-interact" type="button" class="touch-btn touch-interact" aria-label="Interact">Act</button>
+          <button id="touch-use" type="button" class="touch-btn touch-use" aria-label="Use tool or attack">Use</button>
+        </div>
+      </div>
+
+      <!-- Chef RPG–Style Cooking Minigame Viewport -->
+      <dialog id="dialog-minigame" class="game-dialog dialog-minigame" closedby="none" aria-labelledby="mg-title">
+        <div class="mg-rpg-frame">
+          <span class="mg-t-bracket left" aria-hidden="true"></span>
+          <span class="mg-t-bracket right" aria-hidden="true"></span>
+          <div class="mg-viewport">
+            <img class="mg-corner tl" src="./assets/minigame/ui_corner_bracket.png" alt="" aria-hidden="true" />
+            <img class="mg-corner tr" src="./assets/minigame/ui_corner_bracket.png" alt="" aria-hidden="true" />
+            <img class="mg-corner bl" src="./assets/minigame/ui_corner_bracket.png" alt="" aria-hidden="true" />
+            <img class="mg-corner br" src="./assets/minigame/ui_corner_bracket.png" alt="" aria-hidden="true" />
+
+            <div class="mg-topbar">
+              <div class="mg-topbar-left">
+                <img id="mg-dish-img" class="mg-dish-chip" src="./assets/dishes/chicken_adobo.png" alt="" />
+                <div class="mg-title-block">
+                  <h1 id="mg-title" class="mg-title">Chicken Adobo</h1>
+                  <span id="mg-stove-badge" class="mg-stove-tag">Clay Stove</span>
+                </div>
+              </div>
+              <div class="mg-topbar-right">
+                <span id="mg-quality-pct" class="mg-quality-pct">100%</span>
+                <span id="mg-stars-live" class="mg-stars-live" aria-label="Current rating">★★★</span>
+                <span id="mg-timer" class="mg-timer">8.0s</span>
+              </div>
+            </div>
+
+            <canvas id="mg-canvas" class="mg-canvas" width="640" height="360"></canvas>
+
+            <div id="mg-result-overlay" class="mg-result-overlay" hidden>
+              <div id="mg-result-stars" class="mg-result-stars"></div>
+              <div id="mg-result-title" class="mg-result-title">Chef's special</div>
+              <div id="mg-result-pct" class="mg-result-pct">96% Quality</div>
+              <div id="mg-result-badge" class="mg-result-badge" hidden>Auto-Cook unlocked (2★ · cook manually for 3★)!</div>
+              <button id="mg-result-done" type="button" class="btn-primary mg-done-btn">Plate & serve (Space)</button>
+            </div>
+
+            <div id="mg-hint-pop" class="mg-hint-pop" hidden>Hold Space or tap to cook</div>
+
+            <div class="mg-corner-tools">
+              <button id="mg-btn-help" type="button" class="mg-mini-key" aria-label="Toggle controls hint" title="Controls">?</button>
+              <button id="mg-btn-esc" type="button" class="mg-mini-key mg-esc-key" aria-label="Finish early" title="Skip / Close">Esc</button>
+            </div>
+
+            <div id="mg-touch-bar" class="mg-touch-bar" hidden></div>
+          </div>
+          <div id="mg-status" class="mg-status-whisper">Ready</div>
+        </div>
+      </dialog>
+
+      <!-- Generic RPG Modal Dialog -->
+      <dialog id="dialog-modal" class="game-dialog" closedby="any" aria-labelledby="modal-title">
+        <div class="modal-frame">
+          <header class="modal-header">
+            <img id="modal-portrait" class="modal-portrait" src="" alt="" hidden />
+            <div class="modal-title-wrap">
+              <h1 id="modal-title" class="modal-title">Dialog</h1>
+              <p id="modal-subtitle" class="modal-subtitle" hidden></p>
+            </div>
+            <button id="modal-close" type="button" class="modal-close" aria-label="Close dialog">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </header>
+          <div id="modal-body" class="modal-body"></div>
+          <footer id="modal-footer" class="modal-footer" hidden></footer>
+        </div>
+      </dialog>
+    </main>
+
+  </body>
+</html>
