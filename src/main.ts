@@ -142,6 +142,22 @@ document.getElementById('btn-title-help')!.addEventListener('click', () => {
     enterWorld();
   },
   masterRecipe: (recipeId: RecipeId) => GameBus.gsm.recordRecipeMastered(recipeId),
+  equipGear: (equipId: Parameters<typeof GameBus.gsm.equipGear>[0], slot?: 'hat' | 'boots' | 'ring1' | 'ring2') =>
+    GameBus.gsm.equipGear(equipId, slot),
+  purchaseEquip: (equipId: Parameters<typeof GameBus.gsm.purchaseEquip>[0], mode: 'forge' | 'buyout' = 'buyout') =>
+    GameBus.gsm.purchaseEquip(equipId, mode),
+  catchFish: (species: 'fish_bangus' | 'fish_tilapia' | 'fish_sugpo' = 'fish_bangus') =>
+    GameBus.gsm.recordFishCatch(species),
+  openBagTab: (tab: 'items' | 'recipes' | 'equips' | 'story' = 'equips') =>
+    modals.open('bag_recipes', tab),
+  openBlacksmithTab: (tab: 'upgrades' | 'equips' | 'buildings' = 'equips') =>
+    modals.open('blacksmith', tab),
+  setSlot: (slot: Parameters<typeof GameBus.gsm.setEquippedSlot>[0]) =>
+    GameBus.gsm.setEquippedSlot(slot),
+  startFishingDemo: () => {
+    const ws = game.scene.getScene('WorldScene') as WorldScene | undefined;
+    ws?.startFishingDemo?.();
+  },
 };
 
 if (import.meta.env.DEV) {

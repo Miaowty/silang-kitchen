@@ -104,6 +104,7 @@ export class ServiceScene extends Phaser.Scene {
     LEFT: Phaser.Input.Keyboard.Key;
     RIGHT: Phaser.Input.Keyboard.Key;
     E: Phaser.Input.Keyboard.Key;
+    F: Phaser.Input.Keyboard.Key;
     SPACE: Phaser.Input.Keyboard.Key;
   };
   private activeAction: (() => void) | null = null;
@@ -142,6 +143,11 @@ export class ServiceScene extends Phaser.Scene {
     this.spawnTimer = 600;
 
     GameBus.onCloseServiceRequested = () => this.finishService();
+    GameBus.onAutoCookRequested = () => this.startAutoCook();
+    this.events.once('shutdown', () => {
+      GameBus.onCloseServiceRequested = undefined;
+      GameBus.onAutoCookRequested = undefined;
+    });
 
     // Unified Painted Karinderya Interior (960x540 rendered at zoom = 2)
     this.add.image(0, 0, 'map_interior').setOrigin(0, 0).setDisplaySize(480, 270).setDepth(0);
@@ -323,6 +329,7 @@ export class ServiceScene extends Phaser.Scene {
       LEFT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
       RIGHT: kb.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
       E: kb.addKey(Phaser.Input.Keyboard.KeyCodes.E),
+      F: kb.addKey(Phaser.Input.Keyboard.KeyCodes.F),
       SPACE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
     };
 
@@ -746,6 +753,9 @@ export class ServiceScene extends Phaser.Scene {
     GameBus.mobile.interactPressed = false;
     GameBus.mobile.usePressed = false;
     if (wantAct) this.tryInteract();
+    if (Phaser.Input.Keyboard.JustDown(this.keys.F)) {
+      this.startAutoCook();
+    }
   }
 
   private beginCustomerLeave(c: CustomerEntity): void {
@@ -873,7 +883,7 @@ export class ServiceScene extends Phaser.Scene {
       if (Math.hypot(this.player.x - this.stovePos.x, this.player.y - (this.stovePos.y + 34)) < 60) {
         const rid = this.pendingOrder.recipeId;
         promptText = GameBus.gsm.canAutoCook(rid)
-          ? `Auto-Cook ${RECIPES[rid].name} (3★)`
+          ? `Cook ${RECIPES[rid].name} (3★) · [F] Auto-Cook (2★)`
           : `Cook ${RECIPES[rid].name}`;
         action = () => this.startCookingMinigame();
       }
@@ -888,7 +898,7 @@ export class ServiceScene extends Phaser.Scene {
             c.state = 'ordered';
             this.pendingOrder = { customer: c, recipeId: c.recipeId };
             GameBus.audio.play('click');
-            GameBus.toast(`Order taken — head to the clay stove to cook ${RECIPES[c.recipeId].name}.`);
+            GameBus.toast(`Order taken — cook at the stove (E for 3★, or F to Auto-Cook 2★ if mastered).`);
             this.updateServiceHud();
           };
           break;
@@ -942,47 +952,64 @@ export class ServiceScene extends Phaser.Scene {
     this.activeAction?.();
   }
 
+  private startAutoCook(): void {
+    if (this.cookingActive || this.closingDone || !this.pendingOrder || this.holdingPlate) return;
+    const { customer, recipeId } = this.pendingOrder;
+    if (!GameBus.gsm.canAutoCook(recipeId)) {
+      GameBus.toast('Master this dish at 3★ manually first to unlock Auto-Cook (2★).');
+      return;
+    }
+    if (!GameBus.gsm.canCookDish(recipeId)) {
+      GameBus.toast(`Out of ingredients for ${RECIPES[recipeId].name}.`);
+      this.pendingOrder = null;
+      this.updateServiceHud();
+      return;
+    }
+
+    const autoStars = GameBus.gsm.getAutoCookStars();
+    GameBus.gsm.consumeDishIngredients(recipeId);
+    this.cookingActive = true;
+    GameBus.audio.play('sizzle');
+    this.spawnSteamWisp(this.stovePos.x, this.stovePos.y - 18);
+    this.spawnSteamWisp(this.stovePos.x + 12, this.stovePos.y - 14);
+    this.spawnBurst(this.stovePos.x + 6, this.stovePos.y - 14, 0xf2c96d, 8);
+    const label = this.add
+      .text(this.stovePos.x + 6, this.stovePos.y - 34, `Auto-Cooking ${autoStars}★...`, {
+        fontFamily: 'Pixelify Sans, sans-serif',
+        fontSize: '9px',
+        color: '#ffe588',
+        stroke: '#26140c',
+        strokeThickness: 3,
+        resolution: 2,
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(1000);
+    this.tweens.add({ targets: label, y: label.y - 16, alpha: 0, duration: 900, onComplete: () => label.destroy() });
+
+    this.time.delayedCall(900, () => {
+      if (this.closingDone) return;
+      this.cookingActive = false;
+      this.pendingOrder = null;
+      this.holdingPlate = { customer, recipeId, stars: autoStars };
+      GameBus.audio.play('ding');
+      GameBus.toast(`Auto-cooked ${RECIPES[recipeId].name} (${autoStars}★ Satisfactory) — cook manually for 3★!`);
+      this.updateServiceHud();
+    });
+  }
+
   private startCookingMinigame(): void {
-    if (!this.pendingOrder) return;
+    if (!this.pendingOrder || this.cookingActive) return;
     const { customer, recipeId } = this.pendingOrder;
     if (!GameBus.gsm.canCookDish(recipeId)) {
       GameBus.toast(`Out of ingredients for ${RECIPES[recipeId].name}.`);
       this.pendingOrder = null;
+      this.updateServiceHud();
       return;
     }
 
     GameBus.gsm.consumeDishIngredients(recipeId);
     this.cookingActive = true;
     GameBus.audio.play('sizzle');
-
-    if (GameBus.gsm.canAutoCook(recipeId)) {
-      this.spawnSteamWisp(this.stovePos.x, this.stovePos.y - 18);
-      this.spawnSteamWisp(this.stovePos.x + 12, this.stovePos.y - 14);
-      this.spawnBurst(this.stovePos.x + 6, this.stovePos.y - 14, 0xffe066, 10);
-      const label = this.add
-        .text(this.stovePos.x + 6, this.stovePos.y - 34, 'Auto-Cooking 3★...', {
-          fontFamily: 'Pixelify Sans, sans-serif',
-          fontSize: '9px',
-          color: '#ffe588',
-          stroke: '#26140c',
-          strokeThickness: 3,
-          resolution: 2,
-        })
-        .setOrigin(0.5, 1)
-        .setDepth(1000);
-      this.tweens.add({ targets: label, y: label.y - 16, alpha: 0, duration: 900, onComplete: () => label.destroy() });
-
-      this.time.delayedCall(900, () => {
-        if (this.closingDone) return;
-        this.cookingActive = false;
-        this.pendingOrder = null;
-        this.holdingPlate = { customer, recipeId, stars: 3 };
-        GameBus.audio.play('fanfare');
-        GameBus.toast(`Auto-cooked ${RECIPES[recipeId].name} (3★) — ready to serve!`);
-        this.updateServiceHud();
-      });
-      return;
-    }
 
     GameBus.onOpenModal?.('minigame', {
       recipeId,
@@ -1060,6 +1087,12 @@ export class ServiceScene extends Phaser.Scene {
   }
 
   private updateServiceHud(): void {
+    const canAutoCook = Boolean(
+      this.pendingOrder &&
+        !this.holdingPlate &&
+        !this.cookingActive &&
+        GameBus.gsm.canAutoCook(this.pendingOrder.recipeId)
+    );
     const holding = this.holdingPlate
       ? `${RECIPES[this.holdingPlate.recipeId].name} (${this.holdingPlate.stars}★)`
       : this.pendingOrder
@@ -1069,6 +1102,7 @@ export class ServiceScene extends Phaser.Scene {
       guestsServed: this.servedRecords.length,
       guestsTotal: this.totalWaveCount,
       holding,
+      canAutoCook,
     });
   }
 
@@ -1076,6 +1110,7 @@ export class ServiceScene extends Phaser.Scene {
     if (this.closingDone) return;
     this.closingDone = true;
     GameBus.onCloseServiceRequested = undefined;
+    GameBus.onAutoCookRequested = undefined;
     GameBus.onServiceHud?.(null);
     GameBus.setPrompt(null);
     const ledger = GameBus.gsm.completeEveningService(

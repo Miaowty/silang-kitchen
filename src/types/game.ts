@@ -48,7 +48,11 @@ export type ItemId =
   | 'river_ore'
   | 'crab_shell'
   | 'saba_banana'
-  | 'kabute';
+  | 'kabute'
+  // Riverbank Catch
+  | 'fish_bangus'
+  | 'fish_tilapia'
+  | 'fish_sugpo';
 
 export interface ItemDef {
   id: ItemId;
@@ -66,6 +70,7 @@ export interface ItemDef {
 export type RecipeId =
   | 'chicken_adobo'
   | 'pork_sinigang'
+  | 'sinigang_bangus'
   | 'lumpiang_shanghai'
   | 'turon'
   | 'ginataang_kabute'
@@ -98,7 +103,10 @@ export interface RecipeDef {
 export type UpgradeTrack =
   | 'hoe'
   | 'watering_can'
+  | 'axe'
+  | 'pickaxe'
   | 'weapon'
+  | 'fishing_rod'
   | 'stove'
   | 'eatery_coop';
 
@@ -117,7 +125,87 @@ export interface UpgradeStepDef {
   buyoutCost: number; // full peso buyout, zero materials
 }
 
-export type ToolSlot = 'hoe' | 'watering_can' | 'weapon' | 'seed';
+export type ToolSlot =
+  | 'hoe'
+  | 'watering_can'
+  | 'axe'
+  | 'pickaxe'
+  | 'weapon'
+  | 'fishing_rod'
+  | 'seed';
+
+export type EquipSlotKind = 'hat' | 'boots' | 'ring';
+
+export type EquipId =
+  | 'hat_toque'
+  | 'hat_salakot'
+  | 'hat_bandana'
+  | 'hat_fiesta_crown'
+  | 'boots_tsinelas'
+  | 'boots_leather'
+  | 'boots_panday'
+  | 'ring_glow'
+  | 'ring_magnet'
+  | 'ring_ember'
+  | 'ring_harvest'
+  | 'ring_pearl';
+
+export interface EquipDef {
+  id: EquipId;
+  name: string;
+  slot: EquipSlotKind;
+  benefit: string;
+  description: string;
+  icon: string;
+  wearSpriteKey?: string;
+  starter?: boolean;
+  forgeCost: UpgradeCostOption;
+  buyoutCost: number;
+  stats: {
+    defense?: number;
+    knockbackResistPct?: number;
+    moveSpeedBonusPct?: number;
+    maxStaminaBonus?: number;
+    maxHpBonus?: number;
+    sunnyStaminaSavePct?: number;
+    cookScoreBonusPct?: number;
+    sweetSpotBonusPct?: number;
+    tipBonusPct?: number;
+    weaponDamageBonusPct?: number;
+    fishingBonusPct?: number;
+    staminaRegenPerSec?: number;
+    magnetRadius?: number;
+    bonusHarvestChance?: number;
+    hasGlowAura?: boolean;
+    hasEmberCrit?: boolean;
+  };
+}
+
+export interface EquippedGearState {
+  hat: EquipId | null;
+  boots: EquipId | null;
+  ring1: EquipId | null;
+  ring2: EquipId | null;
+}
+
+export interface DerivedGearStats {
+  defense: number;
+  knockbackResistPct: number;
+  moveSpeedBonusPct: number;
+  maxStaminaBonus: number;
+  maxHpBonus: number;
+  sunnyStaminaSavePct: number;
+  cookScoreBonusPct: number;
+  sweetSpotBonusPct: number;
+  tipBonusPct: number;
+  weaponDamageBonusPct: number;
+  fishingBonusPct: number;
+  staminaRegenPerSec: number;
+  magnetRadius: number;
+  bonusHarvestChance: number;
+  hasGlowAura: boolean;
+  hasEmberCrit: boolean;
+}
 
 export type AnimalSpecies = 'chicken' | 'pig' | 'goat';
 
@@ -309,6 +397,8 @@ export interface SaveState {
   hasGoldenSkillet: boolean;
   buildings: PlacedBuilding[];
   buildingCounter: number;
+  ownedEquips: EquipId[];
+  equippedGear: EquippedGearState;
 }
 
 export type TileKind =

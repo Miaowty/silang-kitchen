@@ -189,7 +189,7 @@ export class CookingMinigameController {
           this.runAdoboSimmer(recipeId, bonus.sweetSpotMult, bonus.extraSeconds);
           break;
         case 'drop':
-          this.runSinigangDrop(bonus.sweetSpotMult, bonus.extraSeconds);
+          this.runSinigangDrop(recipeId, bonus.sweetSpotMult, bonus.extraSeconds);
           break;
         case 'chop_sizzle':
           this.runSisigChopSizzle(bonus.sweetSpotMult, bonus.extraSeconds);
@@ -198,7 +198,7 @@ export class CookingMinigameController {
           this.runHaloHaloStack(bonus.sweetSpotMult, bonus.extraSeconds);
           break;
         case 'flip':
-          this.runLechonFlip(bonus.sweetSpotMult, bonus.extraSeconds);
+          this.runLechonFlip(recipeId, bonus.sweetSpotMult, bonus.extraSeconds);
           break;
         case 'roll_fry':
           this.runRollFry(recipeId, bonus.sweetSpotMult, bonus.extraSeconds);
@@ -609,7 +609,8 @@ export class CookingMinigameController {
     this.finished = true;
     this.teardown();
 
-    const clamped = Math.max(0, Math.min(1, accuracy));
+    const scoreBonusPct = GameBus.gsm.getDerivedGearStats().cookScoreBonusPct;
+    const clamped = Math.max(0, Math.min(1, accuracy * (1 + scoreBonusPct / 100)));
     const stars: 1 | 2 | 3 = clamped >= 0.78 ? 3 : clamped >= 0.45 ? 2 : 1;
     const feedbackLabel =
       stars === 3 ? "Chef's special" : stars === 2 ? 'Delicious plate' : 'Passable plate';
@@ -706,6 +707,18 @@ export class CookingMinigameController {
     let steamClock = 0.4;
     let flameBoost = 0.35;
 
+    const relocateTarget = (idx: number) => {
+      const other = targets[1 - idx];
+      let next = angle + 1.15 + Math.random() * 1.4;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const dOther = Math.abs(Math.atan2(Math.sin(next - other), Math.cos(next - other)));
+        const dOrb = Math.abs(Math.atan2(Math.sin(next - angle), Math.cos(next - angle)));
+        if (dOther >= 1.4 && dOrb >= 1.1) break;
+        next += 0.55;
+      }
+      targets[idx] = next;
+    };
+
     const triggerHit = () => {
       if (this.finished) return;
       attempts += 1;
@@ -733,7 +746,7 @@ export class CookingMinigameController {
         if (isGinataang) this.spawnDots(cx, 130, '#6db85a', 4);
         this.shake(3.0, 0.09);
         GameBus.audio.play('sizzle');
-        targets[bestIdx] = targets[bestIdx] + 1.15 + Math.random() * 1.1;
+        relocateTarget(bestIdx);
         this.statusEl.textContent = `PERFECT simmer · ${hits}/${totalHits}`;
       } else if (bestDist <= hitWindow) {
         hits += 1;
@@ -744,7 +757,7 @@ export class CookingMinigameController {
         this.spawnFx('fx_steam', cx + 10, 122, 0.65, 6, -24, 0.62);
         this.spawnDots(cx, 134, isGinataang ? '#efe6c8' : '#f4bc5c', 7);
         GameBus.audio.play('harvest');
-        targets[bestIdx] = targets[bestIdx] + 1.2 + Math.random() * 1.1;
+        relocateTarget(bestIdx);
         this.statusEl.textContent = `GREAT stir · ${hits}/${totalHits}`;
       } else if (bestDist <= hitWindow * 1.55) {
         hits += 1;
@@ -815,7 +828,6 @@ export class CookingMinigameController {
       }
 
       this.beginFrame(dt);
-      this.drawSoftShadow(cx, 314, 108, 16, 0.34);
 
       const st = this.drawStation('station_palayok', cx, 314, 0.72);
       const firebox = this.stationZone('station_palayok', st, 'firebox');
@@ -925,16 +937,28 @@ export class CookingMinigameController {
   }
 
   // ──────────────────────────────────────────────────────────────────────────
-  // 2. PORK SINIGANG — Kaldero Ingredient Splash + Curved Simmer Balance Arc
+  // 2. PORK SINIGANG / SINIGANG NA BANGUS — Kaldero Ingredient Splash + Curved Simmer Balance Arc
   // ──────────────────────────────────────────────────────────────────────────
-  private runSinigangDrop(sweetMult: number, extraSec: number): void {
-    this.setHint('Drop 4 swinging ingredients into the broth (Space/Tap), then hold to keep heat inside the golden band.');
-    const items: Array<{ key: MinigameSpriteKey; label: string }> = [
-      { key: 'ing_pork_cubes', label: 'Pork' },
-      { key: 'ing_tamarind', label: 'Tamarind' },
-      { key: 'ing_kangkong', label: 'Kangkong' },
-      { key: 'ing_chili_tomato', label: 'Chili & Tomato' },
-    ];
+  private runSinigangDrop(recipeId: RecipeId, sweetMult: number, extraSec: number): void {
+    const isBangus = recipeId === 'sinigang_bangus';
+    this.setHint(
+      isBangus
+        ? 'Drop 4 swinging Bangus Sinigang ingredients into the sour broth, then hold to balance heat inside the golden band.'
+        : 'Drop 4 swinging ingredients into the broth (Space/Tap), then hold to keep heat inside the golden band.'
+    );
+    const items: Array<{ key: MinigameSpriteKey; label: string }> = isBangus
+      ? [
+          { key: 'ing_pork_cubes', label: 'Bangus' },
+          { key: 'ing_tamarind', label: 'Tamarind' },
+          { key: 'ing_kangkong', label: 'Kangkong' },
+          { key: 'ing_chili_tomato', label: 'Red Onion' },
+        ]
+      : [
+          { key: 'ing_pork_cubes', label: 'Pork' },
+          { key: 'ing_tamarind', label: 'Tamarind' },
+          { key: 'ing_kangkong', label: 'Kangkong' },
+          { key: 'ing_chili_tomato', label: 'Chili & Tomato' },
+        ];
     const cx = 300;
     const potBottom = 316;
     let phase: 'drop' | 'simmer' = 'drop';
@@ -1054,7 +1078,6 @@ export class CookingMinigameController {
       }
 
       this.beginFrame(dt);
-      this.drawSoftShadow(cx, potBottom, 118, 16, 0.34);
       const st = this.drawStation('station_kaldero', cx, potBottom, 0.7);
       const firebox = this.stationZone('station_kaldero', st, 'firebox');
       const broth = this.stationZone('station_kaldero', st, 'broth');
@@ -1277,7 +1300,12 @@ export class CookingMinigameController {
       if (spawnClock <= 0 && spawned < totalNotes) {
         spawned += 1;
         spawnClock = 0.68;
-        notes.push({ lane: Math.floor(Math.random() * 4), y: startY, done: false });
+        const recent = notes.filter((n) => !n.done && n.y < startY + 75).map((n) => n.lane);
+        let pickLane = Math.floor(Math.random() * 4);
+        for (let attempt = 0; attempt < 6 && recent.includes(pickLane); attempt++) {
+          pickLane = (pickLane + 1) % 4;
+        }
+        notes.push({ lane: pickLane, y: startY, done: false });
       }
 
       for (const n of notes) {
@@ -1287,6 +1315,7 @@ export class CookingMinigameController {
           n.done = true;
           resolved += 1;
           this.spawnStamp('miss', lanes[n.lane].x, targetY - 12);
+          GameBus.audio.play('error');
           this.activeProgress = resolved / totalNotes;
           this.updateLiveHud(scoreSum / Math.max(1, resolved));
         }
@@ -1502,7 +1531,6 @@ export class CookingMinigameController {
       this.drawSprite('hh_scoop_ice', 538, 304, 56, 46);
 
       // Ice shaver station centered
-      this.drawSoftShadow(320, 338, 114, 15, 0.34);
       const st = this.drawStation('station_kaskasan', 320, 340, 0.88);
       const glass = this.stationZone('station_kaskasan', st, 'glass');
       const spout = this.stationZone('station_kaskasan', st, 'spout');
@@ -1596,10 +1624,15 @@ export class CookingMinigameController {
   }
 
   // ──────────────────────────────────────────────────────────────────────────
-  // 5. LECHON KAWALI — 3 Pork-Belly Slabs Multi-Flip heat gauges
+  // 5. LECHON KAWALI / INIHAW NA LIEMPO — 3 Pork-Belly Slabs Multi-Flip heat gauges
   // ──────────────────────────────────────────────────────────────────────────
-  private runLechonFlip(sweetMult: number, extraSec: number): void {
-    this.setHint('Tap a slab (or press 1 / 2 / 3 / Space) when its heat meter enters the golden flip bracket.');
+  private runLechonFlip(recipeId: RecipeId, sweetMult: number, extraSec: number): void {
+    const isLiempo = recipeId === 'inihaw_liempo';
+    this.setHint(
+      isLiempo
+        ? 'Tap a Liempo slab (or press 1 / 2 / 3 / Space) when its grill gauge enters the golden flip bracket.'
+        : 'Tap a slab (or press 1 / 2 / 3 / Space) when its heat meter enters the golden flip bracket.'
+    );
     const cx = 300;
     const potBottom = 326;
     const potScale = 0.72;
@@ -1728,7 +1761,6 @@ export class CookingMinigameController {
       this.drawSoftShadow(516, 266, 36, 9, 0.25);
       this.drawSprite('ing_suka_dip', 516, 250, 62, 50);
 
-      this.drawSoftShadow(cx, potBottom, 118, 16, 0.34);
       const st = this.drawStation('station_kawali', cx, potBottom, potScale);
       const firebox = this.stationZone('station_kawali', st, 'firebox');
       this.drawFlame(firebox.x + firebox.w / 2, firebox.y + firebox.h + 10, firebox.w * 1.1, 46, 0.85);
@@ -1808,7 +1840,15 @@ export class CookingMinigameController {
     let skX = 320;
     let skY = 178;
     let keysDown = new Set<string>();
-    let splashes: Array<{ x: number; y: number; r: number; life: number; maxLife: number; kind: MinigameSpriteKey }> = [];
+    let splashes: Array<{
+      x: number;
+      y: number;
+      r: number;
+      life: number;
+      maxLife: number;
+      kind: MinigameSpriteKey;
+      evaluated: boolean;
+    }> = [];
     let spawnClock = 0.6;
     let dodges = 0;
     let hitsTaken = 0;
@@ -1934,6 +1974,7 @@ export class CookingMinigameController {
             life: 1.05,
             maxLife: 1.05,
             kind: Math.random() < 0.5 ? 'ing_oil_froth' : 'fx_oil_splash',
+            evaluated: false,
           });
         }
 
@@ -1954,17 +1995,20 @@ export class CookingMinigameController {
             this.drawSprite('ing_oil_froth', sp.x, sp.y, 26, 20, { alpha: 0.72 });
           } else {
             this.drawSprite(sp.kind, sp.x, sp.y, 44, 40);
+            if (prog >= 0.7 && !sp.evaluated) {
+              sp.evaluated = true;
+              if (Math.hypot(skX - sp.x, skY - sp.y) < 30) {
+                hitsTaken += 1;
+                this.spawnStamp('miss', skX, skY - 26);
+                this.shake(3.0, 0.1);
+                GameBus.audio.play('error');
+              } else {
+                dodges += 1;
+                this.spawnDots(sp.x, sp.y, '#ffe89c', 4);
+              }
+            }
           }
           if (sp.life <= 0) {
-            if (Math.hypot(skX - sp.x, skY - sp.y) < 30) {
-              hitsTaken += 1;
-              this.spawnStamp('miss', skX, skY - 26);
-              this.shake(3.0, 0.1);
-              GameBus.audio.play('error');
-            } else {
-              dodges += 1;
-              this.spawnDots(sp.x, sp.y, '#ffe89c', 4);
-            }
             splashes.splice(i, 1);
           }
         }

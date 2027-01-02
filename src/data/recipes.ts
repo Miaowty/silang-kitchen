@@ -1,3 +1,4 @@
+import { V20_ICON_PATHS } from '../assets/v20ArtPaths';
 import type { RecipeDef, RecipeId } from '../types/game';
 
 export const RECIPES: Record<RecipeId, RecipeDef> = {
@@ -31,6 +32,22 @@ export const RECIPES: Record<RecipeId, RecipeDef> = {
     },
     minigame: 'drop',
     icon: './assets/dishes/pork_sinigang.png',
+    unlockStage: 1,
+  },
+  sinigang_bangus: {
+    id: 'sinigang_bangus',
+    name: 'Sinigang na Bangus',
+    description: 'Fresh milkfish poached in sour sampalok broth with crisp greens and red onion.',
+    basePrice: 140,
+    repReward: 25,
+    ingredients: {
+      fish_bangus: 1,
+      tamarind: 1,
+      water_spinach: 1,
+      onion: 1,
+    },
+    minigame: 'drop',
+    icon: V20_ICON_PATHS.sinigang_bangus,
     unlockStage: 1,
   },
   lumpiang_shanghai: {
@@ -151,6 +168,7 @@ export const RECIPES: Record<RecipeId, RecipeDef> = {
 export const RECIPE_ORDER: RecipeId[] = [
   'chicken_adobo',
   'pork_sinigang',
+  'sinigang_bangus',
   'lumpiang_shanghai',
   'turon',
   'ginataang_kabute',

@@ -1,4 +1,5 @@
 import { FARM_BUILDINGS } from '../data/buildings';
+import { computeDerivedGearStats, EQUIPS } from '../data/equips';
 import { ITEMS } from '../data/items';
 import { OPTIONAL_QUESTS, STORY_STAGES } from '../data/quests';
 import { RECIPES, RECIPE_ORDER } from '../data/recipes';
@@ -12,6 +13,9 @@ import type {
   AnimalSpecies,
   ChefAppearance,
   CropPlotState,
+  DerivedGearStats,
+  EquipId,
+  EquippedGearState,
   FarmBuildingKind,
   ItemId,
   LivestockAnimal,
@@ -27,6 +31,8 @@ import type {
 
 const STORAGE_KEY = 'silang_kitchen_save_v1';
 const SAVE_VERSION = 1;
+const BASE_MAX_STAMINA = 100;
+const BASE_MAX_HP = 100;
 
 export type StateListener = (state: SaveState) => void;
 
@@ -87,7 +93,10 @@ export function createInitialState(): SaveState {
     upgrades: {
       hoe: 1,
       watering_can: 1,
+      axe: 1,
+      pickaxe: 1,
       weapon: 1,
+      fishing_rod: 1,
       stove: 1,
       eatery_coop: 1,
     },
@@ -149,6 +158,13 @@ export function createInitialState(): SaveState {
     hasGoldenSkillet: false,
     buildings: [],
     buildingCounter: 0,
+    ownedEquips: ['hat_toque', 'boots_tsinelas'],
+    equippedGear: {
+      hat: 'hat_toque',
+      boots: 'boots_tsinelas',
+      ring1: null,
+      ring2: null,
+    },
   };
 }
 
@@ -263,7 +279,19 @@ export class GameStateManager {
         stats: { ...base.stats, ...(parsed.stats ?? {}) },
         settings: { ...base.settings, ...(parsed.settings ?? {}) },
         quests: { ...base.quests, ...(parsed.quests ?? {}) },
+        ownedEquips: Array.from(
+          new Set([
+            ...base.ownedEquips,
+            ...(Array.isArray(parsed.ownedEquips)
+              ? parsed.ownedEquips.filter((id): id is EquipId => Boolean(EQUIPS[id as EquipId]))
+              : []),
+          ])
+        ),
+        equippedGear: parsed.equippedGear
+          ? { ...base.equippedGear, ...parsed.equippedGear }
+          : { ...base.equippedGear },
       };
+      this.syncDerivedVitals(false);
       this.emit();
       return true;
     } catch {
@@ -307,16 +335,159 @@ export class GameStateManager {
   }
 
   public spendStamina(cost: number): boolean {
-    if (this.state.stamina < cost) return false;
-    this.state.stamina = Math.max(0, this.state.stamina - cost);
+    let effective = cost;
+    if (this.state.weather === 'sunny' && cost > 0) {
+      const savePct = this.getDerivedGearStats().sunnyStaminaSavePct;
+      if (savePct > 0) {
+        effective = Math.max(1, Math.round(cost * (1 - savePct / 100)));
+      }
+    }
+    if (this.state.stamina < effective) return false;
+    this.state.stamina = Math.max(0, this.state.stamina - effective);
     this.emit();
     return true;
   }
 
   public damagePlayer(amount: number): boolean {
-    this.state.hp = Math.max(0, this.state.hp - amount);
+    const def = this.getDerivedGearStats().defense;
+    const mitigated = def > 0 ? Math.max(1, amount - Math.round(def * 0.75)) : amount;
+    this.state.hp = Math.max(0, this.state.hp - mitigated);
     this.emit();
     return this.state.hp <= 0;
+  }
+
+  public getDerivedGearStats(): DerivedGearStats {
+    return computeDerivedGearStats(this.state.equippedGear);
+  }
+
+  public syncDerivedVitals(healDelta = false): void {
+    const stats = this.getDerivedGearStats();
+    const prevMaxSta = this.state.maxStamina;
+    const prevMaxHp = this.state.maxHp;
+    const nextMaxSta = BASE_MAX_STAMINA + stats.maxStaminaBonus;
+    const nextMaxHp = BASE_MAX_HP + stats.maxHpBonus;
+    this.state.maxStamina = nextMaxSta;
+    this.state.maxHp = nextMaxHp;
+    if (healDelta && nextMaxSta > prevMaxSta) {
+      this.state.stamina += nextMaxSta - prevMaxSta;
+    }
+    if (healDelta && nextMaxHp > prevMaxHp) {
+      this.state.hp += nextMaxHp - prevMaxHp;
+    }
+    this.state.stamina = Math.min(this.state.stamina, this.state.maxStamina);
+    this.state.hp = Math.min(this.state.hp, this.state.maxHp);
+  }
+
+  public canAffordEquip(
+    equipId: EquipId,
+    mode: 'forge' | 'buyout'
+  ): { ok: boolean; reason?: string } {
+    const def = EQUIPS[equipId];
+    if (!def) return { ok: false, reason: 'Unknown gear.' };
+    if (this.state.ownedEquips.includes(equipId)) {
+      return { ok: false, reason: 'Already owned!' };
+    }
+    if (mode === 'buyout') {
+      if (this.state.pesos < def.buyoutCost) {
+        return { ok: false, reason: `Need ₱${def.buyoutCost}.` };
+      }
+      return { ok: true };
+    }
+    if (this.state.pesos < def.forgeCost.pesos) {
+      return { ok: false, reason: `Need ₱${def.forgeCost.pesos} forging fee.` };
+    }
+    for (const [matId, needed] of Object.entries(def.forgeCost.materials) as Array<[ItemId, number]>) {
+      if (this.getItemCount(matId) < needed) {
+        return { ok: false, reason: `Missing ${ITEMS[matId].name}.` };
+      }
+    }
+    return { ok: true };
+  }
+
+  public purchaseEquip(
+    equipId: EquipId,
+    mode: 'forge' | 'buyout'
+  ): { ok: boolean; message: string } {
+    const def = EQUIPS[equipId];
+    const check = this.canAffordEquip(equipId, mode);
+    if (!check.ok) return { ok: false, message: check.reason ?? 'Cannot afford gear.' };
+
+    if (mode === 'buyout') {
+      this.state.pesos -= def.buyoutCost;
+    } else {
+      this.state.pesos -= def.forgeCost.pesos;
+      for (const [matId, needed] of Object.entries(def.forgeCost.materials) as Array<[ItemId, number]>) {
+        this.removeItem(matId, needed);
+      }
+    }
+
+    this.state.ownedEquips.push(equipId);
+    this.state.stats.hasUpgradedAnything = true;
+
+    // Auto-equip only into an empty slot so existing loadouts are respected
+    let autoNote = 'Equip it in Chef Gear.';
+    if (def.slot === 'ring') {
+      if (!this.state.equippedGear.ring1) {
+        this.state.equippedGear.ring1 = equipId;
+        autoNote = 'Equipped in Ring 1!';
+      } else if (!this.state.equippedGear.ring2) {
+        this.state.equippedGear.ring2 = equipId;
+        autoNote = 'Equipped in Ring 2!';
+      }
+    }
+    this.syncDerivedVitals(true);
+    this.evaluateStoryProgress();
+    this.saveToStorage();
+    this.emit();
+    const verb = mode === 'forge' ? 'Forged' : 'Bought';
+    return { ok: true, message: `${verb} ${def.name}! ${autoNote}` };
+  }
+
+  public equipGear(
+    equipId: EquipId,
+    targetSlot?: keyof EquippedGearState
+  ): { ok: boolean; message: string } {
+    const def = EQUIPS[equipId];
+    if (!def) return { ok: false, message: 'Unknown gear.' };
+    if (!this.state.ownedEquips.includes(equipId)) {
+      return { ok: false, message: 'Forge or buy this item at the Blacksmith first.' };
+    }
+
+    if (def.slot === 'hat') {
+      this.state.equippedGear.hat = equipId;
+    } else if (def.slot === 'boots') {
+      this.state.equippedGear.boots = equipId;
+    } else {
+      const slot: 'ring1' | 'ring2' =
+        targetSlot === 'ring1' || targetSlot === 'ring2'
+          ? targetSlot
+          : this.state.equippedGear.ring1 === equipId
+            ? 'ring1'
+            : this.state.equippedGear.ring2 === equipId
+              ? 'ring2'
+              : !this.state.equippedGear.ring1
+                ? 'ring1'
+                : !this.state.equippedGear.ring2
+                  ? 'ring2'
+                  : 'ring1';
+      const other: 'ring1' | 'ring2' = slot === 'ring1' ? 'ring2' : 'ring1';
+      if (this.state.equippedGear[other] === equipId) {
+        this.state.equippedGear[other] = this.state.equippedGear[slot];
+      }
+      this.state.equippedGear[slot] = equipId;
+    }
+
+    this.syncDerivedVitals(true);
+    this.saveToStorage();
+    this.emit();
+    return { ok: true, message: `Equipped ${def.name}.` };
+  }
+
+  public unequipGear(slot: keyof EquippedGearState): void {
+    this.state.equippedGear[slot] = null;
+    this.syncDerivedVitals(false);
+    this.saveToStorage();
+    this.emit();
   }
 
   public addReputation(amount: number): boolean {
@@ -364,6 +535,19 @@ export class GameStateManager {
     return this.state.selectedSeed;
   }
 
+  public cycleToAvailableSeed(): ItemId | null {
+    if (ITEMS[this.state.selectedSeed]?.category === 'seed' && this.getItemCount(this.state.selectedSeed) > 0) {
+      return this.state.selectedSeed;
+    }
+    const ownedSeeds = (Object.keys(this.state.inventory) as ItemId[]).filter(
+      (id) => ITEMS[id]?.category === 'seed' && this.getItemCount(id) > 0
+    );
+    if (ownedSeeds.length === 0) return null;
+    this.state.selectedSeed = ownedSeeds[0];
+    this.emit();
+    return this.state.selectedSeed;
+  }
+
   // --- Farming ---
   public getPlot(tx: number, ty: number): CropPlotState | undefined {
     return this.state.plots.find((p) => p.tx === tx && p.ty === ty);
@@ -374,20 +558,47 @@ export class GameStateManager {
     return tier === 1 ? 5 : tier === 2 ? 4 : 3;
   }
 
-  public getHoeArea(tx: number, ty: number, dirX: number, dirY: number): Array<{ tx: number; ty: number }> {
+  public getHoeArea(
+    tx: number,
+    ty: number,
+    dirX: number,
+    dirY: number,
+    chargeLevel?: 1 | 2 | 3
+  ): Array<{ tx: number; ty: number }> {
     const tier = this.state.upgrades.hoe;
+    const effective = chargeLevel !== undefined ? Math.min(tier, chargeLevel) : tier;
     const cells: Array<{ tx: number; ty: number }> = [{ tx, ty }];
     const stepX = Math.abs(dirX) >= Math.abs(dirY) ? Math.sign(dirX || 1) : 0;
     const stepY = Math.abs(dirY) > Math.abs(dirX) ? Math.sign(dirY) : 0;
-    if (tier >= 2) cells.push({ tx: tx + stepX, ty: ty + stepY });
-    if (tier >= 3) cells.push({ tx: tx + stepX * 2, ty: ty + stepY * 2 });
+    const extraCount =
+      chargeLevel !== undefined
+        ? effective === 1
+          ? 0
+          : effective === 2
+            ? 2
+            : 4
+        : tier === 1
+          ? 0
+          : tier === 2
+            ? 1
+            : 2;
+    for (let i = 1; i <= extraCount; i++) {
+      cells.push({ tx: tx + stepX * i, ty: ty + stepY * i });
+    }
     return cells;
   }
 
-  public getWaterArea(tx: number, ty: number, dirX: number, dirY: number): Array<{ tx: number; ty: number }> {
+  public getWaterArea(
+    tx: number,
+    ty: number,
+    dirX: number,
+    dirY: number,
+    chargeLevel?: 1 | 2 | 3
+  ): Array<{ tx: number; ty: number }> {
     const tier = this.state.upgrades.watering_can;
-    if (tier === 1) return [{ tx, ty }];
-    if (tier === 2) {
+    const effective = chargeLevel !== undefined ? Math.min(tier, chargeLevel) : tier;
+    if (effective === 1) return [{ tx, ty }];
+    if (effective === 2) {
       const horiz = Math.abs(dirX) >= Math.abs(dirY);
       return horiz
         ? [{ tx: tx - 1, ty }, { tx, ty }, { tx: tx + 1, ty }]
@@ -402,13 +613,19 @@ export class GameStateManager {
     return cells;
   }
 
-  public tillTiles(tx: number, ty: number, dirX = 1, dirY = 0): { ok: boolean; count: number; message: string } {
-    const targets = this.getHoeArea(tx, ty, dirX, dirY)
+  public tillTiles(
+    tx: number,
+    ty: number,
+    dirX = 1,
+    dirY = 0,
+    chargeLevel?: 1 | 2 | 3
+  ): { ok: boolean; count: number; message: string } {
+    const targets = this.getHoeArea(tx, ty, dirX, dirY, chargeLevel)
       .map((c) => this.getPlot(c.tx, c.ty))
       .filter((p): p is CropPlotState => Boolean(p && !p.tilled && !p.seedId));
     if (targets.length === 0) return { ok: false, count: 0, message: 'No untilled farm soil there.' };
 
-    const cost = this.getHoeStaminaCost();
+    const cost = this.getHoeStaminaCost() + (chargeLevel === 3 ? 2 : chargeLevel === 2 ? 1 : 0);
     if (!this.spendStamina(cost)) return { ok: false, count: 0, message: 'Too tired! Sleep or eat at home.' };
 
     for (const p of targets) {
@@ -445,14 +662,20 @@ export class GameStateManager {
     return { ok: true, message: `Planted ${ITEMS[def.cropId].name}.` };
   }
 
-  public waterTiles(tx: number, ty: number, dirX = 1, dirY = 0): { ok: boolean; count: number; message: string } {
-    const targets = this.getWaterArea(tx, ty, dirX, dirY)
+  public waterTiles(
+    tx: number,
+    ty: number,
+    dirX = 1,
+    dirY = 0,
+    chargeLevel?: 1 | 2 | 3
+  ): { ok: boolean; count: number; message: string } {
+    const targets = this.getWaterArea(tx, ty, dirX, dirY, chargeLevel)
       .map((c) => this.getPlot(c.tx, c.ty))
       .filter((p): p is CropPlotState => Boolean(p && p.tilled && !p.watered));
     if (targets.length === 0) return { ok: false, count: 0, message: 'No dry tilled soil in range.' };
     if (this.state.waterLevel <= 0) return { ok: false, count: 0, message: 'Watering can empty! Refill at the Farm Well.' };
 
-    const cost = 3;
+    const cost = 3 + (chargeLevel === 3 ? 2 : chargeLevel === 2 ? 1 : 0);
     if (!this.spendStamina(cost)) return { ok: false, count: 0, message: 'Too tired to water.' };
 
     let wateredCount = 0;
@@ -472,15 +695,17 @@ export class GameStateManager {
     this.emit();
   }
 
-  public harvestPlot(tx: number, ty: number): { ok: boolean; cropId?: ItemId; message: string } {
+  public harvestPlot(tx: number, ty: number): { ok: boolean; cropId?: ItemId; qty?: number; message: string } {
     const plot = this.getPlot(tx, ty);
     if (!plot || !plot.ready || !plot.cropId || !plot.seedId) {
       return { ok: false, message: 'Nothing ready to harvest.' };
     }
     const cropId = plot.cropId;
     const seedDef = ITEMS[plot.seedId];
-    this.addItem(cropId, 1);
-    this.state.stats.totalHarvested += 1;
+    const bonusChance = this.getDerivedGearStats().bonusHarvestChance;
+    const qty = bonusChance > 0 && Math.random() < bonusChance ? 2 : 1;
+    this.addItem(cropId, qty);
+    this.state.stats.totalHarvested += qty;
 
     if (seedDef?.regrowDays && seedDef.growDays) {
       // Calamansi regrows every 2 days!
@@ -495,7 +720,12 @@ export class GameStateManager {
       plot.watered = false;
     }
     this.emit();
-    return { ok: true, cropId, message: `Harvested ${ITEMS[cropId].name}!` };
+    return {
+      ok: true,
+      cropId,
+      qty,
+      message: qty > 1 ? `Harvested ${qty}× ${ITEMS[cropId].name}! (Bonus)` : `Harvested ${ITEMS[cropId].name}!`,
+    };
   }
 
   // --- Farm Building Construction (Stardew-style Buy & Build) ---
@@ -858,10 +1088,26 @@ export class GameStateManager {
     return drops;
   }
 
+  public recordFishCatch(species: 'fish_bangus' | 'fish_tilapia' | 'fish_sugpo'): {
+    ok: boolean;
+    itemId: ItemId;
+    message: string;
+  } {
+    this.addItem(species, 1);
+    this.emit();
+    return {
+      ok: true,
+      itemId: species,
+      message: `Reeled in ${ITEMS[species].name}!`,
+    };
+  }
+
   public collectForage(spawnId: string, itemId: ItemId, qty = 1): boolean {
     if (this.state.foragedToday.includes(spawnId)) return false;
     this.state.foragedToday.push(spawnId);
-    this.addItem(itemId, qty);
+    const bonusChance = this.getDerivedGearStats().bonusHarvestChance;
+    const totalQty = qty + (bonusChance > 0 && Math.random() < bonusChance ? 1 : 0);
+    this.addItem(itemId, totalQty);
     this.emit();
     return true;
   }
@@ -870,7 +1116,9 @@ export class GameStateManager {
     if (this.state.scavengedToday.includes(spawnId)) return false;
     if (!this.spendStamina(6)) return false;
     this.state.scavengedToday.push(spawnId);
-    this.addItem(itemId, qty);
+    const isOre = itemId === 'iron_scrap' || itemId === 'river_ore';
+    const bonus = isOre ? this.state.upgrades.pickaxe - 1 : 0;
+    this.addItem(itemId, qty + bonus);
     this.emit();
     return true;
   }
@@ -883,9 +1131,10 @@ export class GameStateManager {
       return { ok: false, qty: 0, message: 'Too tired to chop trees.' };
     }
     this.state.treeRegrowDays[spawnId] = 2;
-    this.addItem('hardwood', 3);
+    const qty = 3 + (this.state.upgrades.axe - 1);
+    this.addItem('hardwood', qty);
     this.emit();
-    return { ok: true, qty: 3, message: 'Chopped Narra tree! +3 Hardwood (regrows in 2 days).' };
+    return { ok: true, qty, message: `Chopped Narra tree! +${qty} Hardwood (regrows in 2 days).` };
   }
 
   public harvestBananaTree(spawnId: string): { ok: boolean; qty: number; message: string } {
@@ -946,6 +1195,14 @@ export class GameStateManager {
     return Boolean(this.state.settings.autoCookMastered) && this.isRecipeMastered(recipeId);
   }
 
+  /**
+   * Auto-Cooking mastered dishes ALWAYS awards 2★ (Satisfactory Grade, 1.35×).
+   * Players must cook manually at the stove to earn 3★ (Perfect Grade, 1.75×).
+   */
+  public getAutoCookStars(): 2 {
+    return 2;
+  }
+
   public setAutoCookMastered(enabled: boolean): void {
     this.state.settings.autoCookMastered = enabled;
     this.saveToStorage();
@@ -999,8 +1256,11 @@ export class GameStateManager {
       ? Math.round(recipe.basePrice * 1.15)
       : recipe.basePrice;
     const mult = stars === 3 ? 1.75 : stars === 2 ? 1.35 : 1.0;
-    const total = Math.round(effectiveBase * mult);
-    const tip = Math.max(0, total - effectiveBase);
+    const baseTotal = Math.round(effectiveBase * mult);
+    const rawTip = Math.max(0, baseTotal - effectiveBase);
+    const tipBonusPct = this.getDerivedGearStats().tipBonusPct;
+    const tip = tipBonusPct > 0 ? Math.round(rawTip * (1 + tipBonusPct / 100)) : rawTip;
+    const total = effectiveBase + tip;
     const rep = Math.round(recipe.repReward * (stars === 3 ? 1.5 : stars === 2 ? 1.2 : 1.0));
     return { base: effectiveBase, tip, total, rep };
   }
@@ -1088,12 +1348,12 @@ export class GameStateManager {
 
   public getEffectiveStoveBonus() {
     const base = getStoveBonus(this.state.upgrades.stove);
-    return this.hasPrepShed()
-      ? {
-          sweetSpotMult: Number((base.sweetSpotMult + 0.1).toFixed(2)),
-          extraSeconds: base.extraSeconds,
-        }
-      : base;
+    const shedBonus = this.hasPrepShed() ? 0.1 : 0;
+    const crownBonus = this.getDerivedGearStats().sweetSpotBonusPct / 100;
+    return {
+      sweetSpotMult: Number((base.sweetSpotMult + shedBonus + crownBonus).toFixed(2)),
+      extraSeconds: base.extraSeconds,
+    };
   }
 
   // --- Story Progression & Optional Quests ---
@@ -1114,7 +1374,7 @@ export class GameStateManager {
       this.state.stats.totalEarned >= 250
     ) {
       this.state.storyStage = 2;
-      for (const r of ['pork_sinigang', 'lumpiang_shanghai', 'inihaw_liempo'] as RecipeId[]) {
+      for (const r of ['pork_sinigang', 'sinigang_bangus', 'lumpiang_shanghai', 'inihaw_liempo'] as RecipeId[]) {
         if (!this.state.unlockedRecipes.includes(r)) {
           this.state.unlockedRecipes.push(r);
         }

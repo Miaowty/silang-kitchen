@@ -203,4 +203,17 @@ export const OPTIONAL_QUESTS: QuestDef[] = [
     rewardItems: { lumpia_wrapper: 3, cooking_oil: 2 },
     repeatable: true,
   },
+  {
+    id: 'q_river_catch',
+    title: 'Fresh Bangus Catch',
+    giver: 'Mang Toto',
+    portrait: './assets/portraits/fisherman.png',
+    description: 'Fish 2 Fresh Bangus off the Riverbank pier for the evening sour soup pot.',
+    kind: 'deliver_item',
+    targetId: 'fish_bangus',
+    targetCount: 2,
+    rewardPesos: 150,
+    rewardItems: { animal_feed: 2 },
+    repeatable: true,
+  },
 ];

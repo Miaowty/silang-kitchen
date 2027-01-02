@@ -11,7 +11,12 @@ export type SfxKind =
   | 'sizzle'
   | 'fanfare'
   | 'click'
-  | 'error';
+  | 'error'
+  | 'charge'
+  | 'cast'
+  | 'splash'
+  | 'equip'
+  | 'mine';
 
 export type BgmTrack = 'day' | 'wilds' | 'kitchen' | 'none';
 
@@ -195,6 +200,27 @@ export class SoundManager {
         break;
       case 'error':
         this.tone(220, 0.12, 'sawtooth', 0.045, 150);
+        break;
+      case 'charge':
+        this.tone(440, 0.08, 'triangle', 0.055, 660);
+        setTimeout(() => this.tone(660, 0.09, 'sine', 0.045, 880), 45);
+        break;
+      case 'cast':
+        this.noise(0.11, 0.035);
+        this.tone(520, 0.14, 'sine', 0.05, 190);
+        break;
+      case 'splash':
+        this.noise(0.18, 0.055);
+        this.tone(320, 0.12, 'sine', 0.05, 680);
+        setTimeout(() => this.tone(260, 0.1, 'triangle', 0.035, 140), 70);
+        break;
+      case 'equip':
+        this.tone(587, 0.06, 'triangle', 0.055);
+        setTimeout(() => this.tone(880, 0.09, 'triangle', 0.05), 55);
+        break;
+      case 'mine':
+        this.tone(920, 0.05, 'square', 0.045, 420);
+        this.noise(0.05, 0.045);
         break;
     }
   }

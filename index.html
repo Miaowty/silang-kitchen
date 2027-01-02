@@ -65,6 +65,7 @@
               <span class="service-sep" aria-hidden="true">·</span>
               <span id="hud-service-holding" class="service-holding">Empty</span>
             </div>
+            <button id="btn-autocook-service" type="button" class="btn-tiny btn-autocook" hidden>Auto-Cook (2★)</button>
             <button id="btn-close-service" type="button" class="btn-tiny">Close</button>
           </div>
         </div>
@@ -153,40 +154,60 @@
       <!-- Toast notifications -->
       <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 
-      <!-- Bottom Hotbar (Desktop & Quick Select) -->
-      <div id="hud-hotbar" class="hud-hotbar" hidden role="toolbar" focusgroup="toolbar inline wrap" aria-label="Tools and actions">
-        <button id="slot-hoe" type="button" class="hotbar-slot" data-slot="hoe">
-          <span class="slot-key">1</span>
-          <img id="slot-hoe-img" class="slot-icon" src="./assets/items/tool_hoe.png" alt="" />
-          <span class="slot-name">Hoe</span>
-        </button>
-        <button id="slot-water" type="button" class="hotbar-slot" data-slot="watering_can">
-          <span class="slot-key">2</span>
-          <img id="slot-water-img" class="slot-icon" src="./assets/items/tool_water.png" alt="" />
-          <span class="slot-name" id="slot-water-label">Can 12/12</span>
-        </button>
-        <button id="slot-weapon" type="button" class="hotbar-slot" data-slot="weapon">
-          <span class="slot-key">3</span>
-          <img class="slot-icon" id="slot-weapon-img" src="./assets/items/weapon_spear.png" alt="" />
-          <span class="slot-name" id="slot-weapon-label">Spear</span>
-        </button>
-        <button id="slot-seed" type="button" class="hotbar-slot" data-slot="seed">
-          <span class="slot-key">4</span>
-          <img class="slot-icon" id="slot-seed-img" src="./assets/items/garlic.png" alt="" />
-          <span class="slot-name" id="slot-seed-label">Seeds</span>
-        </button>
-        <button id="slot-cycle-seed" type="button" class="hotbar-slot hotbar-cycle" title="Cycle Seed">
-          <span class="slot-key">Q</span>
-          <span class="slot-cycle-glyph" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m17 2 4 4-4 4" />
-              <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
-              <path d="m7 22-4-4 4-4" />
-              <path d="M21 13v1a4 4 0 0 1-4 4H3" />
-            </svg>
-          </span>
-          <span class="slot-name">Next seed</span>
-        </button>
+      <!-- Bottom Hotbar (Desktop & Quick Select — 7 slots grouped into Tools and Seeds) -->
+      <div id="hud-hotbar" class="hud-hotbar" hidden role="toolbar" focusgroup="toolbar wrap" aria-label="Tools and seeds">
+        <div class="hotbar-group" role="group" aria-label="Tools">
+          <button id="slot-hoe" type="button" class="hotbar-slot" data-slot="hoe" aria-pressed="false">
+            <span class="slot-key">1</span>
+            <img id="slot-hoe-img" class="slot-icon" src="./assets/items/tool_hoe.png" alt="" />
+            <span class="slot-name">Hoe</span>
+          </button>
+          <button id="slot-water" type="button" class="hotbar-slot" data-slot="watering_can" aria-pressed="false">
+            <span class="slot-key">2</span>
+            <img id="slot-water-img" class="slot-icon" src="./assets/items/tool_water.png" alt="" />
+            <span class="slot-name" id="slot-water-label">Can 12/12</span>
+          </button>
+          <button id="slot-axe" type="button" class="hotbar-slot" data-slot="axe" aria-pressed="false">
+            <span class="slot-key">3</span>
+            <img id="slot-axe-img" class="slot-icon" src="./assets/items/weapon_machete.png" alt="" />
+            <span class="slot-name" id="slot-axe-label">Axe</span>
+          </button>
+          <button id="slot-pickaxe" type="button" class="hotbar-slot" data-slot="pickaxe" aria-pressed="false">
+            <span class="slot-key">4</span>
+            <img id="slot-pickaxe-img" class="slot-icon" src="./assets/items/tool_hoe.png" alt="" />
+            <span class="slot-name" id="slot-pickaxe-label">Pick</span>
+          </button>
+          <button id="slot-weapon" type="button" class="hotbar-slot" data-slot="weapon" aria-pressed="false">
+            <span class="slot-key">5</span>
+            <img class="slot-icon" id="slot-weapon-img" src="./assets/items/weapon_spear.png" alt="" />
+            <span class="slot-name" id="slot-weapon-label">Spear</span>
+          </button>
+          <button id="slot-rod" type="button" class="hotbar-slot" data-slot="fishing_rod" aria-pressed="false">
+            <span class="slot-key">6</span>
+            <img class="slot-icon" id="slot-rod-img" src="./assets/items/weapon_spear.png" alt="" />
+            <span class="slot-name" id="slot-rod-label">Rod</span>
+          </button>
+        </div>
+        <span class="hotbar-sep" role="separator" aria-orientation="vertical"></span>
+        <div class="hotbar-group" role="group" aria-label="Seeds">
+          <button id="slot-seed" type="button" class="hotbar-slot" data-slot="seed" aria-pressed="false">
+            <span class="slot-key">7</span>
+            <img class="slot-icon" id="slot-seed-img" src="./assets/items/garlic.png" alt="" />
+            <span class="slot-name" id="slot-seed-label">Seeds</span>
+          </button>
+          <button id="slot-cycle-seed" type="button" class="hotbar-slot hotbar-cycle" title="Cycle Seed">
+            <span class="slot-key">Q</span>
+            <span class="slot-cycle-glyph" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m17 2 4 4-4 4" />
+                <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                <path d="m7 22-4-4 4-4" />
+                <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+              </svg>
+            </span>
+            <span class="slot-name">Next seed</span>
+          </button>
+        </div>
       </div>
 
       <!-- Farm Building Blueprint Placement Banner -->
@@ -248,7 +269,7 @@
               <div id="mg-result-stars" class="mg-result-stars"></div>
               <div id="mg-result-title" class="mg-result-title">Chef's special</div>
               <div id="mg-result-pct" class="mg-result-pct">96% Quality</div>
-              <div id="mg-result-badge" class="mg-result-badge" hidden>Auto-Cook unlocked for this dish!</div>
+              <div id="mg-result-badge" class="mg-result-badge" hidden>Auto-Cook unlocked (2★ · cook manually for 3★)!</div>
               <button id="mg-result-done" type="button" class="btn-primary mg-done-btn">Plate & serve (Space)</button>
             </div>
 

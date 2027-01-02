@@ -164,3 +164,18 @@ export function getActiveChefSheetKey(scene: Phaser.Scene): string {
   };
   return buildCustomChefTexture(scene, ap);
 }
+
+/**
+ * Returns the uploaded 4x4 action spritesheet key for the active Chef style,
+ * or `null` when v20 action sheets have not been dropped into `public/assets/` yet.
+ */
+export function getActiveChefActionSheetKey(scene: Phaser.Scene): string | null {
+  const ap: ChefAppearance = GameBus.gsm.state.chefAppearance ?? {
+    name: 'Chef',
+    style: 'classic',
+    apron: 'default',
+    skin: 'warm',
+  };
+  const key = `chef_${ap.style}_action_sheet`;
+  return scene.textures.exists(key) ? key : null;
+}

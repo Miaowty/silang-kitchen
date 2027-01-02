@@ -190,6 +190,8 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
       // Fiesta Arch side bamboo pillars (center road x:21..26 stays wide open to walk underneath!)
       { x: 18, y: 9, w: 2, h: 2 },
       { x: 27, y: 9, w: 3, h: 2 },
+      // SW Plaza coconut palm trunk collider
+      { x: 4, y: 24, w: 2, h: 2 },
     ],
     portals: [
       {

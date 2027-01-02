@@ -1,5 +1,11 @@
 import Phaser from 'phaser';
 import { registerUiTexturePath } from './UiIconCache';
+import {
+  V20_BANANA_ASSETS_READY,
+  V20_ICON_PATHS,
+  V20_OPTIONAL_FX_SHEETS,
+  V20_OPTIONAL_OVERLAY_PATHS,
+} from './v20ArtPaths';
 
 export function preloadGeneratedAssets(scene: Phaser.Scene): void {
   // Seamless 128x128 Gemini terrain patches -> 4x4 grid of 32x32 macro-tiles
@@ -301,6 +307,32 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     ['item_weapon_spear', './assets/items/weapon_spear.png'],
     ['item_weapon_machete', './assets/items/weapon_machete.png'],
     ['item_weapon_cleaver', './assets/items/weapon_cleaver.png'],
+    // v20 drop-in tool, fish, dish & wearable keys (zero-404 stand-ins until V20_BANANA_ASSETS_READY)
+    ['item_tool_axe', V20_ICON_PATHS.tool_axe],
+    ['item_tool_axe_iron', V20_ICON_PATHS.tool_axe_iron],
+    ['item_tool_axe_steel', V20_ICON_PATHS.tool_axe_steel],
+    ['item_tool_pickaxe', V20_ICON_PATHS.tool_pickaxe],
+    ['item_tool_pickaxe_iron', V20_ICON_PATHS.tool_pickaxe_iron],
+    ['item_tool_pickaxe_steel', V20_ICON_PATHS.tool_pickaxe_steel],
+    ['item_tool_rod', V20_ICON_PATHS.tool_rod],
+    ['item_tool_rod_iron', V20_ICON_PATHS.tool_rod_iron],
+    ['item_tool_rod_steel', V20_ICON_PATHS.tool_rod_steel],
+    ['item_fish_bangus', V20_ICON_PATHS.fish_bangus],
+    ['item_fish_tilapia', V20_ICON_PATHS.fish_tilapia],
+    ['item_fish_sugpo', V20_ICON_PATHS.fish_sugpo],
+    ['dish_sinigang_bangus', V20_ICON_PATHS.sinigang_bangus],
+    ['equip_hat_toque', V20_ICON_PATHS.hat_toque],
+    ['equip_hat_salakot', V20_ICON_PATHS.hat_salakot],
+    ['equip_hat_bandana', V20_ICON_PATHS.hat_bandana],
+    ['equip_hat_fiesta_crown', V20_ICON_PATHS.hat_fiesta_crown],
+    ['equip_boots_tsinelas', V20_ICON_PATHS.boots_tsinelas],
+    ['equip_boots_leather', V20_ICON_PATHS.boots_leather],
+    ['equip_boots_panday', V20_ICON_PATHS.boots_panday],
+    ['equip_ring_glow', V20_ICON_PATHS.ring_glow],
+    ['equip_ring_magnet', V20_ICON_PATHS.ring_magnet],
+    ['equip_ring_ember', V20_ICON_PATHS.ring_ember],
+    ['equip_ring_harvest', V20_ICON_PATHS.ring_harvest],
+    ['equip_ring_pearl', V20_ICON_PATHS.ring_pearl],
   ];
 
   for (const [key, url] of images) {
@@ -309,13 +341,44 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
       key.startsWith('portrait_') ||
       key.startsWith('dish_') ||
       key.startsWith('item_') ||
+      key.startsWith('equip_') ||
       key.startsWith('building_') ||
       key.startsWith('animal_') ||
       key === 'nature_well' ||
       key === 'nature_river_ore' ||
       key.startsWith('prop_stove')
     ) {
-      registerUiTexturePath(url, key);
+      if (V20_BANANA_ASSETS_READY || !key.startsWith('equip_')) {
+        registerUiTexturePath(url, key);
+      }
+    }
+  }
+
+  // Conditionally load dedicated v20 Gemini Nano Banana action sheets, hat overlays, & 4f FX once dropped in
+  if (V20_BANANA_ASSETS_READY) {
+    scene.load.spritesheet('chef_classic_action_sheet', V20_OPTIONAL_OVERLAY_PATHS.chefClassicAction, {
+      frameWidth: 88,
+      frameHeight: 88,
+    });
+    scene.load.spritesheet('chef_female_action_sheet', V20_OPTIONAL_OVERLAY_PATHS.chefFemaleAction, {
+      frameWidth: 88,
+      frameHeight: 88,
+    });
+    scene.load.spritesheet('chef_bandana_action_sheet', V20_OPTIONAL_OVERLAY_PATHS.chefBandanaAction, {
+      frameWidth: 88,
+      frameHeight: 88,
+    });
+    scene.load.spritesheet('chef_curly_action_sheet', V20_OPTIONAL_OVERLAY_PATHS.chefCurlyAction, {
+      frameWidth: 88,
+      frameHeight: 88,
+    });
+    scene.load.image('wear_hat_salakot', V20_OPTIONAL_OVERLAY_PATHS.wearHatSalakot);
+    scene.load.image('wear_hat_bandana', V20_OPTIONAL_OVERLAY_PATHS.wearHatBandana);
+    scene.load.image('wear_hat_fiesta_crown', V20_OPTIONAL_OVERLAY_PATHS.wearHatFiestaCrown);
+    for (const sheet of V20_OPTIONAL_FX_SHEETS) {
+      for (let i = 0; i < sheet.count; i++) {
+        scene.load.image(`${sheet.prefix}_${i}`, `${sheet.dir}/${sheet.prefix}_${i}.png`);
+      }
     }
   }
 }

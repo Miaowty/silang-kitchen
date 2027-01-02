@@ -1,3 +1,4 @@
+import { V20_ICON_PATHS } from '../assets/v20ArtPaths';
 import type { ItemDef, ItemId } from '../types/game';
 
 export const ITEMS: Record<ItemId, ItemDef> = {
@@ -328,6 +329,33 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     sellPrice: 26,
     icon: './assets/items/kabute.png',
     description: 'Earthy wild mushrooms that sprout in extra clusters on rainy days.',
+  },
+  fish_bangus: {
+    id: 'fish_bangus',
+    name: 'Fresh Bangus',
+    category: 'meat',
+    buyPrice: 0,
+    sellPrice: 42,
+    icon: V20_ICON_PATHS.fish_bangus,
+    description: 'Silvery milkfish caught off the Riverbank pier—prized for Sinigang na Bangus.',
+  },
+  fish_tilapia: {
+    id: 'fish_tilapia',
+    name: 'River Tilapia',
+    category: 'meat',
+    buyPrice: 0,
+    sellPrice: 32,
+    icon: V20_ICON_PATHS.fish_tilapia,
+    description: 'Sweet freshwater tilapia landed from Silang River ripples.',
+  },
+  fish_sugpo: {
+    id: 'fish_sugpo',
+    name: 'Jumbo Sugpo',
+    category: 'meat',
+    buyPrice: 0,
+    sellPrice: 56,
+    icon: V20_ICON_PATHS.fish_sugpo,
+    description: 'Rare striped river prawn caught by patient anglers.',
   },
 };
 

@@ -160,3 +160,98 @@ export function applyCharacterSeatedPose(opts: SeatedPoseOptions): void {
     shadow.setDisplaySize(20, 6);
   }
 }
+
+export type CharacterActionKind =
+  | 'swing'
+  | 'water'
+  | 'plant'
+  | 'fish_cast'
+  | 'fish_reel';
+
+export interface CharacterActionPoseOptions {
+  sprite: Phaser.GameObjects.Image;
+  shadow?: Phaser.GameObjects.Image;
+  sheetKey: string;
+  actionSheetKey?: string | null;
+  action: CharacterActionKind;
+  progress: number; // 0..1
+  facing: FacingDir;
+  baseSize?: number;
+}
+
+/**
+ * Plays a crisp directional tool/interaction pose (zero pixel rotation).
+ * Uses the dedicated 4x4 Gemini Nano Banana action sheet when loaded; otherwise
+ * drives a snappy directional lunge/kneel squash-stretch on the base sheet.
+ */
+export function applyCharacterActionPose(opts: CharacterActionPoseOptions): void {
+  const {
+    sprite,
+    shadow,
+    sheetKey,
+    actionSheetKey = null,
+    action,
+    progress,
+    facing,
+    baseSize = 44,
+  } = opts;
+  const p = Math.max(0, Math.min(1, progress));
+  const row =
+    facing.y < 0 && Math.abs(facing.y) >= Math.abs(facing.x)
+      ? 1
+      : Math.abs(facing.x) > 0 && Math.abs(facing.x) >= Math.abs(facing.y)
+        ? 2
+        : 0;
+  const flipX = row === 2 && facing.x < 0;
+
+  let sx = 1;
+  let sy = 1;
+  let originY = 0.85;
+  let offsetX = 0;
+
+  if (actionSheetKey) {
+    const col = Math.min(3, Math.floor(p * 4));
+    const actionRow = action === 'fish_cast' || action === 'fish_reel' ? 3 : row;
+    sprite.setTexture(actionSheetKey, actionRow * 4 + col).setFlipX(flipX);
+  } else {
+    const frame = row * 4 + (action === 'swing' ? (p > 0.35 ? 2 : 1) : 1);
+    sprite.setTexture(sheetKey, frame).setFlipX(flipX);
+  }
+
+  const impulse = Math.sin(p * Math.PI);
+  if (action === 'swing') {
+    sx = 1 + 0.14 * impulse;
+    sy = 1 - 0.1 * impulse;
+    originY = 0.85 + 0.04 * impulse;
+    offsetX = row === 2 ? Math.sign(facing.x) * Math.round(3 * impulse) : 0;
+  } else if (action === 'water') {
+    sx = 1 + 0.06 * impulse;
+    sy = 1 - 0.07 * impulse;
+    originY = 0.83;
+  } else if (action === 'plant') {
+    sx = 1 + 0.1 * impulse;
+    sy = 1 - 0.16 * impulse;
+    originY = 0.8;
+  } else if (action === 'fish_cast') {
+    sx = 1 + 0.08 * impulse;
+    sy = 1 + 0.06 * impulse;
+    originY = 0.88;
+  } else if (action === 'fish_reel') {
+    const tug = Math.sin(p * Math.PI * 3);
+    sx = 1 + 0.06 * tug;
+    sy = 1 - 0.06 * tug;
+    originY = 0.84;
+  }
+
+  sprite.setOrigin(0.5, originY);
+  sprite.setDisplaySize(Math.round(baseSize * sx), Math.round(baseSize * sy));
+  sprite.setRotation(0);
+  if (offsetX !== 0) {
+    sprite.x += offsetX;
+  }
+
+  if (shadow) {
+    shadow.setAlpha(1);
+    shadow.setDisplaySize(Math.round(24 * sx), 8);
+  }
+}

@@ -1,6 +1,7 @@
 import { resolveUiIcon } from '../assets/UiIconCache';
 import { CloudSaveService } from '../cloud/CloudSaveService';
 import { FARM_BUILDINGS, FARM_BUILDING_ORDER } from '../data/buildings';
+import { EQUIPS, EQUIP_ORDER } from '../data/equips';
 import { ITEMS, LIVESTOCK_SHOP, MARKET_STOCK } from '../data/items';
 import { OPTIONAL_QUESTS, STORY_STAGES } from '../data/quests';
 import { RECIPES, RECIPE_ORDER } from '../data/recipes';
@@ -18,6 +19,8 @@ import { GameBus } from '../game/GameBus';
 import { CookingMinigameController } from '../minigames/CookingMinigameController';
 import type {
   ChefAppearance,
+  EquipId,
+  EquippedGearState,
   ItemId,
   MinigameResult,
   NightlyLedger,
@@ -34,8 +37,8 @@ export class ModalManager {
   private closeBtn: HTMLButtonElement;
   private minigame: CookingMinigameController;
   private marketTab: 'seeds' | 'pantry' | 'meat_produce' | 'livestock' | 'sell' = 'seeds';
-  private blacksmithTab: 'upgrades' | 'buildings' = 'upgrades';
-  private bagTab: 'items' | 'recipes' | 'story' = 'recipes';
+  private blacksmithTab: 'upgrades' | 'equips' | 'buildings' = 'upgrades';
+  private bagTab: 'items' | 'recipes' | 'equips' | 'story' = 'recipes';
 
   constructor() {
     this.dialog = document.getElementById('dialog-modal') as HTMLDialogElement;
@@ -99,6 +102,9 @@ export class ModalManager {
         this.renderMarket();
         break;
       case 'blacksmith':
+        if (payload === 'upgrades' || payload === 'equips' || payload === 'buildings') {
+          this.blacksmithTab = payload;
+        }
         this.renderBlacksmith();
         break;
       case 'notice_board':
@@ -108,6 +114,9 @@ export class ModalManager {
         this.renderMenuBoard();
         break;
       case 'bag_recipes':
+        if (payload === 'items' || payload === 'recipes' || payload === 'equips' || payload === 'story') {
+          this.bagTab = payload;
+        }
         this.renderBagAndRecipes();
         break;
       case 'animal':
@@ -378,6 +387,7 @@ export class ModalManager {
         'Forge sections',
         [
           ['upgrades', 'Tool & Kitchen Upgrades'],
+          ['equips', 'Forge Gear & Rings'],
           ['buildings', 'Construct Farm Buildings'],
         ],
         this.blacksmithTab,
@@ -390,6 +400,104 @@ export class ModalManager {
 
     const list = document.createElement('div');
     list.className = 'ledger-list';
+
+    if (this.blacksmithTab === 'equips') {
+      const intro = document.createElement('p');
+      intro.className = 'ledger-note';
+      intro.textContent =
+        'Forge hats, boots, and rings using wilds ore, shells, and crops for a discount — or buy outright. Equip owned gear anytime in Bag → Chef Gear.';
+      this.bodyEl.appendChild(intro);
+
+      const s = GameBus.gsm.state;
+      for (const id of EQUIP_ORDER) {
+        const def = EQUIPS[id];
+        if (def.starter) continue;
+        const owned = s.ownedEquips.includes(id);
+        const equipped =
+          s.equippedGear.hat === id ||
+          s.equippedGear.boots === id ||
+          s.equippedGear.ring1 === id ||
+          s.equippedGear.ring2 === id;
+        const canForge = GameBus.gsm.canAffordEquip(id, 'forge');
+        const canBuy = GameBus.gsm.canAffordEquip(id, 'buyout');
+        const slotLbl = def.slot === 'hat' ? 'Hat' : def.slot === 'boots' ? 'Boots' : 'Ring';
+
+        const entry = document.createElement('div');
+        entry.className = `forge-entry ${equipped ? 'is-highlight' : ''}`;
+        entry.innerHTML = `
+          <div class="forge-entry-head">
+            <img class="item-thumb" src="${resolveUiIcon(def.icon)}" alt="" />
+            <div class="item-meta">
+              <div class="item-name">${def.name} <span class="meta-inline">${slotLbl} · ${def.benefit}</span></div>
+              <div class="item-desc">${def.description}</div>
+            </div>
+            ${
+              owned
+                ? `<button type="button" class="${equipped ? 'btn-ghost' : 'btn-success'} btn-compact btn-equip-now" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button>`
+                : ''
+            }
+          </div>
+          ${
+            owned
+              ? ''
+              : `<div class="forge-options">
+                  <div class="forge-col">
+                    <div class="forge-col-meta">
+                      <span class="forge-col-label">With materials</span>
+                      <div class="forge-col-cost">
+                        <span class="price-fig">₱${def.forgeCost.pesos}</span>
+                        <span class="meta-sep" aria-hidden="true">·</span>
+                        ${this.formatMatChecks(def.forgeCost.materials)}
+                      </div>
+                    </div>
+                    <button type="button" class="btn-success btn-compact btn-forge-eq" ${canForge.ok ? '' : 'disabled'}>
+                      Forge
+                    </button>
+                  </div>
+                  <div class="forge-col">
+                    <div class="forge-col-meta">
+                      <span class="forge-col-label">Buy outright</span>
+                      <div class="forge-col-cost">
+                        <span class="price-fig">₱${def.buyoutCost}</span>
+                        <span class="meta-sep" aria-hidden="true">·</span>
+                        <span class="meta-inline">Instant delivery</span>
+                      </div>
+                    </div>
+                    <button type="button" class="btn-secondary btn-compact btn-buy-eq" ${canBuy.ok ? '' : 'disabled'}>
+                      Buy
+                    </button>
+                  </div>
+                </div>`
+          }
+        `;
+
+        if (owned && !equipped) {
+          entry.querySelector('.btn-equip-now')!.addEventListener('click', () => {
+            const res = GameBus.gsm.equipGear(id);
+            GameBus.audio.play(res.ok ? 'equip' : 'error');
+            GameBus.toast(res.message);
+            this.renderBlacksmith();
+          });
+        } else if (!owned) {
+          entry.querySelector('.btn-forge-eq')!.addEventListener('click', () => {
+            const res = GameBus.gsm.purchaseEquip(id, 'forge');
+            GameBus.audio.play(res.ok ? 'fanfare' : 'error');
+            GameBus.toast(res.message);
+            this.renderBlacksmith();
+          });
+          entry.querySelector('.btn-buy-eq')!.addEventListener('click', () => {
+            const res = GameBus.gsm.purchaseEquip(id, 'buyout');
+            GameBus.audio.play(res.ok ? 'fanfare' : 'error');
+            GameBus.toast(res.message);
+            this.renderBlacksmith();
+          });
+        }
+        list.appendChild(entry);
+      }
+
+      this.bodyEl.appendChild(list);
+      return;
+    }
 
     if (this.blacksmithTab === 'buildings') {
       const intro = document.createElement('p');
@@ -475,7 +583,16 @@ export class ModalManager {
       'Gather Bamboo, Hardwood, Iron Scrap and River Ore in the wilds to forge upgrades cheaper, or pay full price outright.';
     this.bodyEl.appendChild(intro);
 
-    const tracks: UpgradeTrack[] = ['hoe', 'watering_can', 'weapon', 'stove', 'eatery_coop'];
+    const tracks: UpgradeTrack[] = [
+      'hoe',
+      'watering_can',
+      'axe',
+      'pickaxe',
+      'weapon',
+      'fishing_rod',
+      'stove',
+      'eatery_coop',
+    ];
     for (const track of tracks) {
       const curTier = GameBus.gsm.state.upgrades[track];
       const meta = UPGRADE_TRACK_META[track];
@@ -650,8 +767,8 @@ export class ModalManager {
     autoBar.className = 'autocook-bar';
     autoBar.innerHTML = `
       <span>
-        <strong>Auto-Cook mastered dishes (3★)</strong>
-        <span class="meta-inline">${masteredCount > 0 ? ` · ${masteredCount} mastered` : ' · Earn 3★ once on a dish to unlock'}</span>
+        <strong>Auto-Cook mastered dishes (2★)</strong>
+        <span class="meta-inline">${masteredCount > 0 ? ` · ${masteredCount} mastered · cook manually for 3★` : ' · Earn 3★ once on a dish to unlock'}</span>
       </span>
       <button id="menu-autocook-toggle" type="button" class="${autoOn ? 'btn-success' : 'btn-ghost'} btn-compact">${autoOn ? 'On' : 'Off'}</button>
     `;
@@ -880,6 +997,7 @@ export class ModalManager {
         'Bag sections',
         [
           ['recipes', `Menu (${RECIPE_ORDER.length} dishes)`],
+          ['equips', 'Chef Gear'],
           ['items', 'Ingredients & Materials'],
           ['story', 'Story & Trophy'],
         ],
@@ -891,7 +1009,129 @@ export class ModalManager {
       )
     );
 
-    if (this.bagTab === 'recipes') {
+    if (this.bagTab === 'equips') {
+      const s = GameBus.gsm.state;
+      const stats = GameBus.gsm.getDerivedGearStats();
+      const wrap = document.createElement('div');
+      wrap.className = 'gear-layout';
+
+      const slotDefs: Array<{ key: keyof EquippedGearState; label: string }> = [
+        { key: 'hat', label: 'Hat' },
+        { key: 'boots', label: 'Boots' },
+        { key: 'ring1', label: 'Ring 1' },
+        { key: 'ring2', label: 'Ring 2' },
+      ];
+
+      const paperDoll = document.createElement('div');
+      paperDoll.className = 'gear-paper-doll';
+      const portraitCol = document.createElement('div');
+      portraitCol.className = 'gear-portrait-card';
+      portraitCol.innerHTML = `
+        <img class="gear-portrait-img" src="${resolveUiIcon(getActiveChefPortrait(s.chefAppearance))}" alt="${s.chefAppearance.name}" />
+        <div class="gear-chef-name">${s.chefAppearance.name}</div>
+      `;
+      paperDoll.appendChild(portraitCol);
+
+      const slotsGrid = document.createElement('div');
+      slotsGrid.className = 'gear-slots';
+      for (const sd of slotDefs) {
+        const eqId = s.equippedGear[sd.key];
+        const eq = eqId ? EQUIPS[eqId] : null;
+        const card = document.createElement('div');
+        card.className = `gear-slot-card ${eq ? 'is-filled' : ''}`;
+        card.innerHTML = `
+          <div class="gear-slot-lbl">${sd.label}</div>
+          ${
+            eq
+              ? `<div class="gear-slot-body">
+                  <img class="item-thumb" src="${resolveUiIcon(eq.icon)}" alt="" />
+                  <div class="item-meta">
+                    <div class="item-name">${eq.name}</div>
+                    <div class="item-desc">${eq.benefit}</div>
+                  </div>
+                  <button type="button" class="btn-ghost btn-compact btn-unequip">Remove</button>
+                </div>`
+              : `<div class="gear-slot-empty">Empty slot</div>`
+          }
+        `;
+        if (eq) {
+          card.querySelector('.btn-unequip')!.addEventListener('click', () => {
+            GameBus.gsm.unequipGear(sd.key);
+            GameBus.audio.play('click');
+            this.renderBagAndRecipes();
+          });
+        }
+        slotsGrid.appendChild(card);
+      }
+      paperDoll.appendChild(slotsGrid);
+      wrap.appendChild(paperDoll);
+
+      const statEntries: Array<[string, string]> = [
+        ['DEF', `${stats.defense}`],
+        ['Speed', `+${stats.moveSpeedBonusPct}%`],
+        ['Max STA', `${s.maxStamina}`],
+        ['Max HP', `${s.maxHp}`],
+        ['Tips', `+${stats.tipBonusPct}%`],
+        ['Sweet-Spot', `+${stats.sweetSpotBonusPct}%`],
+        ['Magnet', `${stats.magnetRadius}px`],
+        ['Harvest', `${Math.round(stats.bonusHarvestChance * 100)}%`],
+        ['Crit', stats.hasEmberCrit ? `+${stats.weaponDamageBonusPct}% Ember` : `+${stats.weaponDamageBonusPct}%`],
+        ['Fishing', `+${stats.fishingBonusPct}%`],
+        ['Regen', stats.staminaRegenPerSec > 0 ? `${stats.staminaRegenPerSec}/s` : '0'],
+        ['Score', `+${stats.cookScoreBonusPct}%`],
+      ];
+      const statsGrid = document.createElement('div');
+      statsGrid.className = 'gear-stats';
+      statsGrid.innerHTML = statEntries
+        .map(
+          ([lbl, val]) =>
+            `<div class="stat-tile gear-stat-tile"><div class="stat-val">${val}</div><div class="stat-lbl">${lbl}</div></div>`
+        )
+        .join('');
+      wrap.appendChild(statsGrid);
+
+      const wardTitle = document.createElement('div');
+      wardTitle.className = 'creator-label';
+      wardTitle.textContent = `Owned Wardrobe (${s.ownedEquips.length}/${EQUIP_ORDER.length})`;
+      wrap.appendChild(wardTitle);
+
+      const wardList = document.createElement('div');
+      wardList.className = 'ledger-list';
+      for (const id of s.ownedEquips as EquipId[]) {
+        const def = EQUIPS[id];
+        if (!def) continue;
+        const equipped =
+          s.equippedGear.hat === id ||
+          s.equippedGear.boots === id ||
+          s.equippedGear.ring1 === id ||
+          s.equippedGear.ring2 === id;
+        const slotLbl = def.slot === 'hat' ? 'Hat' : def.slot === 'boots' ? 'Boots' : 'Ring';
+        const row = document.createElement('div');
+        row.className = `ledger-row ${equipped ? 'is-highlight' : ''}`;
+        row.innerHTML = `
+          <img class="item-thumb" src="${resolveUiIcon(def.icon)}" alt="" />
+          <div class="item-meta">
+            <div class="item-name">${def.name} <span class="meta-inline">${slotLbl} · ${def.benefit}</span></div>
+            <div class="item-desc">${def.description}</div>
+          </div>
+          <button type="button" class="${equipped ? 'btn-ghost' : 'btn-success'} btn-compact btn-equip-wardrobe" ${equipped ? 'disabled' : ''}>
+            ${equipped ? 'Equipped' : 'Equip'}
+          </button>
+        `;
+        if (!equipped) {
+          row.querySelector('.btn-equip-wardrobe')!.addEventListener('click', () => {
+            const res = GameBus.gsm.equipGear(id);
+            GameBus.audio.play(res.ok ? 'equip' : 'error');
+            GameBus.toast(res.message);
+            this.renderBagAndRecipes();
+          });
+        }
+        wardList.appendChild(row);
+      }
+      wrap.appendChild(wardList);
+
+      this.bodyEl.appendChild(wrap);
+    } else if (this.bagTab === 'recipes') {
       const list = document.createElement('div');
       list.className = 'ledger-list';
       for (const id of RECIPE_ORDER) {
@@ -1329,7 +1569,7 @@ export class ModalManager {
         <button id="set-mobile" type="button" class="btn-secondary btn-compact">${s.forceMobileControls ? 'Hide touch pad' : 'Show touch pad'}</button>
       </div>
       <div class="settings-row">
-        <span><strong>Auto-Cook mastered dishes</strong><br/><span class="item-desc">Dishes you've earned 3★ on cook automatically at the stove for 3★.</span></span>
+        <span><strong>Auto-Cook mastered dishes</strong><br/><span class="item-desc">Dishes you've earned 3★ on can Auto-Cook (<kbd>F</kbd> or button) at 2★ Satisfactory — cook manually for 3★ Perfect.</span></span>
         <button id="set-autocook" type="button" class="btn-secondary btn-compact">${s.autoCookMastered ? 'Turn off' : 'Turn on'}</button>
       </div>
       <div class="settings-row">
@@ -1345,7 +1585,7 @@ export class ModalManager {
         <button id="set-reset" type="button" class="btn-danger btn-compact">New fresh save</button>
       </div>
       <p class="ledger-note controls-line">
-        Move with <kbd>WASD</kbd> or arrows · Tool or attack <kbd>Space</kbd> / Click · Interact <kbd>E</kbd> · Dash <kbd>Shift</kbd> · Hotbar <kbd>1–4</kbd> · Seed <kbd>Q</kbd>
+        Move with <kbd>WASD</kbd> or arrows · Tool or attack <kbd>Space</kbd> / Click (hold to charge) · Interact <kbd>E</kbd> · Dash <kbd>Shift</kbd> · Hotbar <kbd>1–7</kbd> · Seed <kbd>Q</kbd> · Auto-Cook <kbd>F</kbd>
       </p>
     `;
     this.bodyEl.querySelector('#set-customize')!.addEventListener('click', () => {
@@ -1415,9 +1655,9 @@ export class ModalManager {
     this.setHeader('How to Play', 'Silang Kitchen — Cozy Filipino Chef RPG', './assets/portraits/grandma.png');
     this.bodyEl.innerHTML = `
       <div class="modal-stack">
-        <p class="dialogue-text"><strong>Morning & Afternoon:</strong> Till, plant and water Filipino crops, then tend Chickens (eggs and meat), Pigs (pork and belly) and Goats (milk). Visit the <strong>Town Plaza</strong> to shop at the Wet Market, read Notice Board quests, or visit the <strong>Blacksmith & Carpenter</strong> — or continue east to the <strong>Barrio Residences</strong> to chat with neighbors and kids.</p>
-        <p class="dialogue-text"><strong>Wilds:</strong> Head north to the <strong>Forest Wilds</strong> (wild boars, jungle fowl, tamarind trees, iron scrap, hardwood) or south to the <strong>Riverbank</strong> (river crabs, coconut trees, clams, bamboo, river ore). Press <kbd>Space</kbd> to swing and <kbd>Shift</kbd> to dash.</p>
-        <p class="dialogue-text"><strong>Evening Service:</strong> Interact with Grandma's Eatery door to set your daily menu board. Take guest orders, cook each dish on the stove through its own 5–12s culinary minigame (guest patience pauses while cooking), and deliver steaming 1–3 star plates.</p>
+        <p class="dialogue-text"><strong>Morning & Afternoon:</strong> Till, plant and water Filipino crops (hold <kbd>Space</kbd> / Use with upgraded Hoe or Can to charge larger areas), then tend Chickens (eggs and meat), Pigs (pork and belly) and Goats (milk). Visit the <strong>Town Plaza</strong> to shop at the Wet Market, read Notice Board quests, or visit the <strong>Blacksmith & Carpenter</strong> to upgrade tools (including Axe, Pickaxe & Fishing Rod) and forge Chef Gear (Hats, Boots & Rings). Equip owned gear in <strong>Bag → Chef Gear</strong>.</p>
+        <p class="dialogue-text"><strong>Wilds & Fishing:</strong> Head north to the <strong>Forest Wilds</strong> (wild boars, jungle fowl, tamarind trees, iron scrap, hardwood) or south to the <strong>Riverbank</strong> (river crabs, coconut trees, clams, bamboo, river ore). Stand on the Riverbank pier with the <strong>Fishing Rod</strong> (slot <kbd>6</kbd>) and press <kbd>E</kbd> or <kbd>Space</kbd> to reel in Bangus, Tilapia, and Sugpo. Press <kbd>Shift</kbd> to dash.</p>
+        <p class="dialogue-text"><strong>Evening Service:</strong> Interact with Grandma's Eatery door to set your daily menu board. Cook each dish manually on the stove for up to <strong>3★ Perfect</strong> quality, or press <kbd>F</kbd> / <strong>Auto-Cook (2★)</strong> on mastered dishes for quick <strong>2★ Satisfactory</strong> plates.</p>
       </div>
     `;
   }

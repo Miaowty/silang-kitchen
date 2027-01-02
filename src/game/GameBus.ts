@@ -6,6 +6,7 @@ export interface MobileInputState {
   moveX: number;
   moveY: number;
   usePressed: boolean;
+  useHeld: boolean;
   interactPressed: boolean;
   dashPressed: boolean;
 }
@@ -26,8 +27,11 @@ class GameBusImpl {
   public onOpenModal?: (modal: string, payload?: unknown) => void;
   public onToast?: (message: string) => void;
   public onPrompt?: (prompt: { key: string; text: string } | null) => void;
-  public onServiceHud?: (data: { guestsServed: number; guestsTotal: number; holding: string } | null) => void;
+  public onServiceHud?: (
+    data: { guestsServed: number; guestsTotal: number; holding: string; canAutoCook?: boolean } | null
+  ) => void;
   public onCloseServiceRequested?: () => void;
+  public onAutoCookRequested?: () => void;
   public onWorldResetRequested?: () => void;
   public onStartServiceRequested?: () => void;
   public onEnterWorldRequested?: () => void;
@@ -42,6 +46,7 @@ class GameBusImpl {
     moveX: 0,
     moveY: 0,
     usePressed: false,
+    useHeld: false,
     interactPressed: false,
     dashPressed: false,
   };
@@ -61,6 +66,7 @@ class GameBusImpl {
       this.mobile.moveX = 0;
       this.mobile.moveY = 0;
       this.mobile.usePressed = false;
+      this.mobile.useHeld = false;
       this.mobile.interactPressed = false;
       this.mobile.dashPressed = false;
     }

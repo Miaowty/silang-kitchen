@@ -2,8 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FARM_BUILDINGS } from '../src/data/buildings';
+import { EQUIPS, computeDerivedGearStats } from '../src/data/equips';
 import { ITEMS } from '../src/data/items';
-import { getStoveBonus } from '../src/data/upgrades';
+import {
+  getAxeHitsRequired,
+  getFishingBonus,
+  getPickaxeHitsRequired,
+  getStoveBonus,
+} from '../src/data/upgrades';
 import { ZONES, ZONE_ORDER } from '../src/data/zones';
 import { GameStateManager, createInitialState } from '../src/state/GameStateManager';
 
@@ -572,5 +578,158 @@ describe('Silang Kitchen — GameStateManager & World Integrity', () => {
       expect(png.w, `${rel} width must be exact 2x`).toBe(dw * 2);
       expect(png.h, `${rel} height must be exact 2x`).toBe(dh * 2);
     }
+  });
+
+  it('supports v20 wearables forge/buyout, ring auto-swap, derived stats, vitals sync, and Crown bonuses', () => {
+    const gsm = new GameStateManager(createInitialState(), false);
+    expect(EQUIPS.hat_toque.starter).toBe(true);
+    expect(gsm.state.ownedEquips).toEqual(['hat_toque', 'boots_tsinelas']);
+    expect(gsm.getDerivedGearStats().cookScoreBonusPct).toBe(5);
+    expect(gsm.getDerivedGearStats().moveSpeedBonusPct).toBe(4);
+
+    // Forge Red Kusina Bandana with materials (₱140, 2 hardwood, 2 chili_pepper)
+    gsm.addItem('chili_pepper', 2);
+    const prevHardwood = gsm.getItemCount('hardwood');
+    const prevPesos = gsm.state.pesos;
+    expect(gsm.purchaseEquip('hat_bandana', 'forge').ok).toBe(true);
+    expect(gsm.state.pesos).toBe(prevPesos - 140);
+    expect(gsm.getItemCount('hardwood')).toBe(prevHardwood - 2);
+    expect(gsm.getItemCount('chili_pepper')).toBe(0);
+    expect(gsm.state.ownedEquips).toContain('hat_bandana');
+
+    // Buyout Panday Greaves and 3 rings
+    gsm.addPesos(3000);
+    expect(gsm.purchaseEquip('boots_panday', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseEquip('ring_glow', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseEquip('ring_magnet', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseEquip('ring_ember', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseEquip('hat_fiesta_crown', 'buyout').ok).toBe(true);
+
+    // Equip hat, boots, two rings, then swap ring_magnet into ring1 (auto-swap prevents duplicates)
+    expect(gsm.equipGear('hat_bandana').ok).toBe(true);
+    expect(gsm.equipGear('boots_panday').ok).toBe(true);
+    expect(gsm.equipGear('ring_glow').ok).toBe(true);
+    expect(gsm.equipGear('ring_magnet').ok).toBe(true);
+    expect(gsm.state.equippedGear.ring1).toBe('ring_glow');
+    expect(gsm.state.equippedGear.ring2).toBe('ring_magnet');
+
+    expect(gsm.equipGear('ring_magnet', 'ring1').ok).toBe(true);
+    expect(gsm.state.equippedGear.ring1).toBe('ring_magnet');
+    expect(gsm.state.equippedGear.ring2).toBe('ring_glow');
+
+    // Vitals sync + DEF mitigation: 100 + 15 STA (Bandana), 100 + 35 HP (Panday), DEF 8 -> round(8*0.75)=6
+    expect(gsm.state.maxStamina).toBe(115);
+    expect(gsm.state.maxHp).toBe(135);
+    const hpBefore = gsm.state.hp;
+    gsm.damagePlayer(16);
+    expect(hpBefore - gsm.state.hp).toBe(10);
+
+    // Fiesta Crown boosts tips and sweet-spot bonus
+    const basePayout = gsm.calculateDishPayout('chicken_adobo', 3);
+    const baseSweet = gsm.getEffectiveStoveBonus().sweetSpotMult;
+    expect(gsm.equipGear('hat_fiesta_crown').ok).toBe(true);
+    const crownPayout = gsm.calculateDishPayout('chicken_adobo', 3);
+    expect(crownPayout.tip).toBeGreaterThan(basePayout.tip);
+    expect(gsm.getEffectiveStoveBonus().sweetSpotMult).toBeCloseTo(baseSweet + 0.1, 5);
+
+    // computeDerivedGearStats standalone sanity check + unequip reverts maxHp
+    const derived = computeDerivedGearStats(gsm.state.equippedGear);
+    expect(derived.magnetRadius).toBe(112);
+    expect(derived.hasGlowAura).toBe(true);
+    gsm.unequipGear('boots');
+    expect(gsm.state.maxHp).toBe(100);
+  });
+
+  it('supports Axe, Pickaxe & Fishing Rod upgrades, yields, and Hold-to-Charge 1..3 tool areas', () => {
+    expect(getAxeHitsRequired(1)).toBe(3);
+    expect(getAxeHitsRequired(2)).toBe(2);
+    expect(getAxeHitsRequired(3)).toBe(1);
+    expect(getPickaxeHitsRequired(1)).toBe(3);
+    expect(getPickaxeHitsRequired(2)).toBe(2);
+    expect(getPickaxeHitsRequired(3)).toBe(1);
+    expect(getFishingBonus(3).barSizeMult).toBeGreaterThan(getFishingBonus(1).barSizeMult);
+
+    const gsm = new GameStateManager(createInitialState(), false);
+    gsm.addPesos(5000);
+    expect(gsm.purchaseUpgrade('axe', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseUpgrade('pickaxe', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseUpgrade('hoe', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseUpgrade('hoe', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseUpgrade('watering_can', 'buyout').ok).toBe(true);
+    expect(gsm.purchaseUpgrade('watering_can', 'buyout').ok).toBe(true);
+
+    // Tier 2 Axe yields 4 hardwood (3 + 1), Tier 2 Pickaxe yields +1 ore bonus (1 -> 2)
+    const prevWood = gsm.getItemCount('hardwood');
+    const chopRes = gsm.chopHardwoodTree('test_narra');
+    expect(chopRes.ok).toBe(true);
+    expect(chopRes.qty).toBe(4);
+    expect(gsm.getItemCount('hardwood')).toBe(prevWood + 4);
+
+    const prevOre = gsm.getItemCount('iron_scrap');
+    expect(gsm.collectScavenge('test_ore', 'iron_scrap', 1)).toBe(true);
+    expect(gsm.getItemCount('iron_scrap')).toBe(prevOre + 2);
+
+    // Tier 3 Hoe chargeLevel 1/2/3 -> 1/3/5 tiles, default omitted -> 5
+    expect(gsm.getHoeArea(10, 20, 1, 0, 1).length).toBe(1);
+    expect(gsm.getHoeArea(10, 20, 1, 0, 2).length).toBe(3);
+    expect(gsm.getHoeArea(10, 20, 1, 0, 3).length).toBe(5);
+    expect(gsm.getHoeArea(10, 20, 1, 0).length).toBe(3);
+
+    // Tier 3 Watering Can chargeLevel 1/2/3 -> 1/3/9 tiles, default omitted -> 9
+    expect(gsm.getWaterArea(10, 20, 1, 0, 1).length).toBe(1);
+    expect(gsm.getWaterArea(10, 20, 1, 0, 2).length).toBe(3);
+    expect(gsm.getWaterArea(10, 20, 1, 0, 3).length).toBe(9);
+    expect(gsm.getWaterArea(10, 20, 1, 0).length).toBe(9);
+  });
+
+  it('tracks Riverbank fishing, q_river_catch quest, sinigang_bangus unlock, and 2★ Auto-Cook vs 3★ manual', () => {
+    const gsm = new GameStateManager(createInitialState(), false);
+    expect(gsm.acceptQuest('q_river_catch')).toBe(true);
+    expect(gsm.recordFishCatch('fish_bangus').ok).toBe(true);
+    expect(gsm.getItemCount('fish_bangus')).toBe(1);
+    expect(gsm.state.quests.q_river_catch.status).toBe('active');
+    expect(gsm.recordFishCatch('fish_bangus').ok).toBe(true);
+    expect(gsm.getItemCount('fish_bangus')).toBe(2);
+    expect(gsm.state.quests.q_river_catch.status).toBe('completed');
+
+    // Stage 1 -> 2 unlocks sinigang_bangus alongside pork_sinigang and lumpiang_shanghai
+    const s1 = gsm.recordDishServed('chicken_adobo', 2, 'Neighbor');
+    const s2 = gsm.recordDishServed('chicken_adobo', 2, 'Regular');
+    const s3 = gsm.recordDishServed('chicken_adobo', 3, 'Neighbor');
+    gsm.completeEveningService([s1, s2, s3], 0, 1);
+    expect(gsm.state.unlockedRecipes).toContain('sinigang_bangus');
+    expect(gsm.state.unlockedRecipes).toContain('pork_sinigang');
+    expect(gsm.state.unlockedRecipes).toContain('lumpiang_shanghai');
+
+    // Auto-Cook awards strictly 2★ Satisfactory while manual 3★ pays strictly more
+    expect(gsm.getAutoCookStars()).toBe(2);
+    const autoPayout = gsm.calculateDishPayout('chicken_adobo', gsm.getAutoCookStars());
+    const manualPerfect = gsm.calculateDishPayout('chicken_adobo', 3);
+    expect(manualPerfect.total).toBeGreaterThan(autoPayout.total);
+  });
+
+  it('migrates legacy saves missing v20 equips/tools and includes SW Plaza palm solid collider', () => {
+    const gsm = new GameStateManager(createInitialState(), false);
+    const legacy = JSON.parse(gsm.exportSaveJson()) as Record<string, unknown>;
+    delete legacy.ownedEquips;
+    delete legacy.equippedGear;
+    const upg = legacy.upgrades as Record<string, unknown>;
+    delete upg.axe;
+    delete upg.pickaxe;
+    delete upg.fishing_rod;
+
+    const gsm2 = new GameStateManager(undefined, false);
+    expect(gsm2.importSaveJson(JSON.stringify(legacy))).toBe(true);
+    expect(gsm2.state.ownedEquips).toEqual(['hat_toque', 'boots_tsinelas']);
+    expect(gsm2.state.equippedGear.hat).toBe('hat_toque');
+    expect(gsm2.state.equippedGear.boots).toBe('boots_tsinelas');
+    expect(gsm2.state.upgrades.axe).toBe(1);
+    expect(gsm2.state.upgrades.pickaxe).toBe(1);
+    expect(gsm2.state.upgrades.fishing_rod).toBe(1);
+
+    // SW Plaza palm trunk solid collider matches v20 geometry fix
+    expect(
+      ZONES.plaza.solids.some((s) => s.x === 4 && s.y === 24 && s.w === 2 && s.h === 2)
+    ).toBe(true);
   });
 });

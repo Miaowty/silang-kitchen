@@ -96,21 +96,38 @@ export class HudController {
       muteLbl.textContent = s.settings.muted ? 'Muted' : 'SFX';
     }
 
-    // Hotbar active slot, cached icons & labels
+    // Hotbar active slot, aria-pressed state, cached icons & labels
     for (const btn of this.hotbar.querySelectorAll<HTMLButtonElement>('[data-slot]')) {
-      btn.classList.toggle('is-active', btn.dataset.slot === s.equippedSlot);
+      const active = btn.dataset.slot === s.equippedSlot;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
     const hoeImg = document.getElementById('slot-hoe-img') as HTMLImageElement | null;
     if (hoeImg) hoeImg.src = resolveUiIcon(UPGRADE_TRACK_META.hoe.icon[s.upgrades.hoe]);
     const waterImg = document.getElementById('slot-water-img') as HTMLImageElement | null;
     if (waterImg) waterImg.src = resolveUiIcon(UPGRADE_TRACK_META.watering_can.icon[s.upgrades.watering_can]);
-
     document.getElementById('slot-water-label')!.textContent = `Can ${s.waterLevel}/${s.maxWaterLevel}`;
+
+    const axeImg = document.getElementById('slot-axe-img') as HTMLImageElement | null;
+    if (axeImg) axeImg.src = resolveUiIcon(UPGRADE_TRACK_META.axe.icon[s.upgrades.axe]);
+    const axeLbl = document.getElementById('slot-axe-label');
+    if (axeLbl) axeLbl.textContent = s.upgrades.axe === 1 ? 'Axe' : s.upgrades.axe === 2 ? 'Iron Axe' : 'Steel Axe';
+
+    const pickImg = document.getElementById('slot-pickaxe-img') as HTMLImageElement | null;
+    if (pickImg) pickImg.src = resolveUiIcon(UPGRADE_TRACK_META.pickaxe.icon[s.upgrades.pickaxe]);
+    const pickLbl = document.getElementById('slot-pickaxe-label');
+    if (pickLbl) pickLbl.textContent = s.upgrades.pickaxe === 1 ? 'Pick' : s.upgrades.pickaxe === 2 ? 'Iron Pick' : 'Steel Pick';
+
     const wTier = s.upgrades.weapon;
     (document.getElementById('slot-weapon-img') as HTMLImageElement).src =
       resolveUiIcon(UPGRADE_TRACK_META.weapon.icon[wTier]);
     document.getElementById('slot-weapon-label')!.textContent =
       wTier === 1 ? 'Spear' : wTier === 2 ? 'Machete' : 'Cleaver';
+
+    const rodImg = document.getElementById('slot-rod-img') as HTMLImageElement | null;
+    if (rodImg) rodImg.src = resolveUiIcon(UPGRADE_TRACK_META.fishing_rod.icon[s.upgrades.fishing_rod]);
+    const rodLbl = document.getElementById('slot-rod-label');
+    if (rodLbl) rodLbl.textContent = s.upgrades.fishing_rod === 1 ? 'Rod' : s.upgrades.fishing_rod === 2 ? 'Fiberglass' : 'Bay Rod';
 
     const seedDef = ITEMS[s.selectedSeed];
     const seedCount = GameBus.gsm.getItemCount(s.selectedSeed);
@@ -168,24 +185,66 @@ export class HudController {
       GameBus.audio.play('click');
       GameBus.onOpenModal?.('settings');
     });
+    document.getElementById('btn-autocook-service')?.addEventListener('click', () => {
+      GameBus.onAutoCookRequested?.();
+    });
     document.getElementById('btn-close-service')!.addEventListener('click', () => {
       GameBus.onCloseServiceRequested?.();
     });
 
     document.getElementById('slot-hoe')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('hoe'));
     document.getElementById('slot-water')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('watering_can'));
+    document.getElementById('slot-axe')?.addEventListener('click', () => GameBus.gsm.setEquippedSlot('axe'));
+    document.getElementById('slot-pickaxe')?.addEventListener('click', () => GameBus.gsm.setEquippedSlot('pickaxe'));
     document.getElementById('slot-weapon')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('weapon'));
+    document.getElementById('slot-rod')?.addEventListener('click', () => GameBus.gsm.setEquippedSlot('fishing_rod'));
     document.getElementById('slot-seed')!.addEventListener('click', () => GameBus.gsm.setEquippedSlot('seed'));
     document.getElementById('slot-cycle-seed')!.addEventListener('click', () => {
       const next = GameBus.gsm.cycleSeed();
       this.showToast(`Selected ${ITEMS[next].name}`);
     });
 
+    // Progressive enhancement roving-tabindex fallback when focusgroup is unsupported
+    if (!('focusGroup' in HTMLElement.prototype)) {
+      const btns = Array.from(this.hotbar.querySelectorAll<HTMLButtonElement>('button'));
+      btns.forEach((b, i) => {
+        b.tabIndex = i === 0 ? 0 : -1;
+      });
+      this.hotbar.addEventListener('keydown', (e) => {
+        const idx = btns.indexOf(document.activeElement as HTMLButtonElement);
+        if (idx === -1) return;
+        let next = -1;
+        if (e.key === 'ArrowRight') next = (idx + 1) % btns.length;
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + btns.length) % btns.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = btns.length - 1;
+        if (next === -1) return;
+        e.preventDefault();
+        btns[idx].tabIndex = -1;
+        btns[next].tabIndex = 0;
+        btns[next].focus();
+      });
+    }
+
     document.getElementById('dismiss-rotate-hint')!.addEventListener('click', () => {
       document.getElementById('rotate-hint')!.classList.add('is-dismissed');
     });
 
-    const bindPulse = (id: string, field: 'usePressed' | 'interactPressed' | 'dashPressed') => {
+    const useEl = document.getElementById('touch-use')!;
+    useEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      GameBus.audio.unlock();
+      GameBus.mobile.usePressed = true;
+      GameBus.mobile.useHeld = true;
+    });
+    const releaseUse = () => {
+      GameBus.mobile.useHeld = false;
+    };
+    useEl.addEventListener('pointerup', releaseUse);
+    useEl.addEventListener('pointercancel', releaseUse);
+    useEl.addEventListener('pointerleave', releaseUse);
+
+    const bindPulse = (id: string, field: 'interactPressed' | 'dashPressed') => {
       const el = document.getElementById(id)!;
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault();
@@ -193,7 +252,6 @@ export class HudController {
         GameBus.mobile[field] = true;
       });
     };
-    bindPulse('touch-use', 'usePressed');
     bindPulse('touch-interact', 'interactPressed');
     bindPulse('touch-dash', 'dashPressed');
   }
@@ -251,7 +309,9 @@ export class HudController {
     this.promptText.textContent = prompt.text;
   }
 
-  private updateServiceBanner(data: { guestsServed: number; guestsTotal: number; holding: string } | null): void {
+  private updateServiceBanner(
+    data: { guestsServed: number; guestsTotal: number; holding: string; canAutoCook?: boolean } | null
+  ): void {
     if (!data) {
       this.serviceHud.hidden = true;
       return;
@@ -260,6 +320,8 @@ export class HudController {
     document.getElementById('hud-service-guests')!.textContent =
       `${data.guestsServed} / ${data.guestsTotal} served`;
     document.getElementById('hud-service-holding')!.textContent = data.holding;
+    const autoBtn = document.getElementById('btn-autocook-service') as HTMLButtonElement | null;
+    if (autoBtn) autoBtn.hidden = !data.canAutoCook;
   }
 
   private showToast(message: string): void {

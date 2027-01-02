@@ -1,17 +1,54 @@
 import Phaser from 'phaser';
 import { FARM_BUILDINGS } from '../data/buildings';
+import { EQUIPS } from '../data/equips';
 import { ITEMS } from '../data/items';
-import { getWeaponDamage } from '../data/upgrades';
+import {
+  getAxeHitsRequired,
+  getFishingBonus,
+  getPickaxeHitsRequired,
+  getWeaponDamage,
+} from '../data/upgrades';
 import { ZONES } from '../data/zones';
 import {
+  applyCharacterActionPose,
   applyCharacterSeatedPose,
   applyCharacterWalkPose,
+  type CharacterActionKind,
   type FacingDir,
   type SeatFacing,
 } from '../game/CharacterAnim';
-import { getActiveChefSheetKey } from '../game/ChefCustomization';
+import { getActiveChefActionSheetKey, getActiveChefSheetKey } from '../game/ChefCustomization';
 import { GameBus } from '../game/GameBus';
 import type { CropPlotState, ItemId, LivestockAnimal, ZoneDef, ZoneId } from '../types/game';
+
+interface WorldDropEntity {
+  itemId: ItemId;
+  sprite: Phaser.GameObjects.Image;
+  shadow: Phaser.GameObjects.Image;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  age: number;
+  collected: boolean;
+}
+
+interface FishingState {
+  phase: 'casting' | 'waiting' | 'bite' | 'reeling';
+  timer: number;
+  bobX: number;
+  bobY: number;
+  fishSpecies: 'fish_bangus' | 'fish_tilapia' | 'fish_sugpo';
+  barPos: number; // 0..1 bottom..top
+  barVel: number;
+  barSize: number; // 0.18..0.38
+  fishPos: number; // 0..1
+  fishTarget: number;
+  fishTimer: number;
+  progress: number; // 0..1
+  lineGfx: Phaser.GameObjects.Graphics;
+  barGfx: Phaser.GameObjects.Graphics;
+}
 
 interface EnemyEntity {
   id: string;
@@ -158,6 +195,8 @@ export class WorldScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Image;
   private playerShadow!: Phaser.GameObjects.Image;
   private playerHeldItem!: Phaser.GameObjects.Image;
+  private playerGlowAura?: Phaser.GameObjects.Image;
+  private playerHatSprite?: Phaser.GameObjects.Image;
   private heldShowItemKey: string | null = null;
   private heldShowTimer = 0;
   private playerSheetKey = 'chef_sheet';
@@ -167,6 +206,18 @@ export class WorldScene extends Phaser.Scene {
   private animTime = 0;
   private stepDustTimer = 0;
   private actionPunchTimer = 0;
+  private playerActionState: { kind: CharacterActionKind; timer: number; duration: number } | null = null;
+  private hitStopTimer = 0;
+  private chargeActive = false;
+  private chargeTime = 0;
+  private chargeLevel: 1 | 2 | 3 = 1;
+  private pointerUseHeld = false;
+  private holdSweepCooldown = 0;
+  private staminaRegenAcc = 0;
+  private anvilSparkTimer = 1.6;
+  private fisherLineGfx?: Phaser.GameObjects.Graphics;
+  private worldDrops: WorldDropEntity[] = [];
+  private fishingState: FishingState | null = null;
   private dashGhostTimer = 0;
   private dashTimer = 0;
   private dashCooldown = 0;
@@ -243,6 +294,9 @@ export class WorldScene extends Phaser.Scene {
     TWO: Phaser.Input.Keyboard.Key;
     THREE: Phaser.Input.Keyboard.Key;
     FOUR: Phaser.Input.Keyboard.Key;
+    FIVE: Phaser.Input.Keyboard.Key;
+    SIX: Phaser.Input.Keyboard.Key;
+    SEVEN: Phaser.Input.Keyboard.Key;
   };
 
   private activePromptAction: (() => void) | null = null;
@@ -301,6 +355,20 @@ export class WorldScene extends Phaser.Scene {
     this.chimneyEmitters = [];
     this.animTime = 0;
     this.actionPunchTimer = 0;
+    this.playerActionState = null;
+    this.hitStopTimer = 0;
+    this.chargeActive = false;
+    this.chargeTime = 0;
+    this.chargeLevel = 1;
+    this.pointerUseHeld = false;
+    this.holdSweepCooldown = 0;
+    this.staminaRegenAcc = 0;
+    this.anvilSparkTimer = 1.6;
+    this.fisherLineGfx = undefined;
+    this.worldDrops = [];
+    this.fishingState = null;
+    this.playerGlowAura = undefined;
+    this.playerHatSprite = undefined;
     this.stepDustTimer = 0;
     this.dashGhostTimer = 0;
     this.ambientFxTimer = 0.2;
@@ -485,6 +553,21 @@ export class WorldScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5)
       .setDisplaySize(16, 16)
       .setDepth(py + 2);
+    this.playerGlowAura = this.add
+      .image(px, py - 14, 'fx_light_glow')
+      .setDisplaySize(108, 108)
+      .setTint(0xffcf6e)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0.32)
+      .setDepth(py - 2)
+      .setVisible(GameBus.gsm.getDerivedGearStats().hasGlowAura);
+    this.playerHatSprite = this.add
+      .image(px, py - 24, 'fx_sparkle')
+      .setOrigin(0.5, 1)
+      .setDisplaySize(22, 16)
+      .setDepth(py + 3)
+      .setVisible(false);
+    this.fisherLineGfx = this.add.graphics().setDepth(320);
     this.cameras.main.startFollow(this.player, false, 0.14, 0.14);
 
     // 11. Living-World Atmosphere & Day-Phase Lighting
@@ -523,6 +606,9 @@ export class WorldScene extends Phaser.Scene {
       TWO: kb.addKey(Phaser.Input.Keyboard.KeyCodes.TWO),
       THREE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.THREE),
       FOUR: kb.addKey(Phaser.Input.Keyboard.KeyCodes.FOUR),
+      FIVE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.FIVE),
+      SIX: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SIX),
+      SEVEN: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SEVEN),
     };
 
     // Blueprint hover preview (desktop mouse)
@@ -575,24 +661,53 @@ export class WorldScene extends Phaser.Scene {
         this.tryInteract();
         return;
       }
+      if (this.fishingState) {
+        this.pointerUseHeld = true;
+        if (this.fishingState.phase === 'bite') {
+          this.fishingState.phase = 'reeling';
+          this.fishingState.timer = 0;
+          GameBus.audio.play('splash');
+        }
+        return;
+      }
       // Face toward click position
       const dx = pointer.worldX - this.player.x;
       const dy = pointer.worldY - this.player.y;
       if (Math.hypot(dx, dy) > 8) {
         this.facing = Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
       }
-      this.useEquippedAction();
+      this.pointerUseHeld = true;
+      this.onUsePressStart();
+    });
+
+    this.input.on('pointerup', () => {
+      if (this.pointerUseHeld) {
+        this.pointerUseHeld = false;
+        if (this.chargeActive) {
+          this.releaseChargedTool();
+        }
+      }
     });
 
     GameBus.onConfirmBuildRequested = () => this.confirmBuildPlacement();
     GameBus.onCancelBuildRequested = () => this.cancelBuildPlacement();
 
-    // Re-sync Chef appearance, farm plots, placed buildings, and animal count whenever state updates
+    // Re-sync Chef appearance, gear aura/hat, node hit requirements, farm plots & buildings
     this.unsubState = GameBus.gsm.subscribe(() => {
       const nextKey = getActiveChefSheetKey(this);
       if (nextKey !== this.playerSheetKey) {
         this.playerSheetKey = nextKey;
         this.player.setTexture(this.playerSheetKey);
+      }
+      const gStats = GameBus.gsm.getDerivedGearStats();
+      this.playerGlowAura?.setVisible(gStats.hasGlowAura);
+      const axeMax = getAxeHitsRequired(GameBus.gsm.state.upgrades.axe);
+      const pickMax = getPickaxeHitsRequired(GameBus.gsm.state.upgrades.pickaxe);
+      for (const n of this.nodes) {
+        if (n.kind === 'tree') n.maxHits = axeMax;
+        else if (n.kind === 'scavenge' && (n.itemId === 'iron_scrap' || n.itemId === 'river_ore')) {
+          n.maxHits = pickMax;
+        }
       }
       if (this.zoneDef.id === 'farm') {
         this.syncFarmPlots();
@@ -606,6 +721,13 @@ export class WorldScene extends Phaser.Scene {
     });
     this.events.once('shutdown', () => {
       this.unsubState?.();
+      this.cancelFishing();
+      this.fisherLineGfx?.destroy();
+      for (const d of this.worldDrops) {
+        d.sprite.destroy();
+        d.shadow.destroy();
+      }
+      this.worldDrops = [];
       GameBus.onConfirmBuildRequested = undefined;
       GameBus.onCancelBuildRequested = undefined;
       if (this.buildModeActive) {
@@ -1728,8 +1850,8 @@ export class WorldScene extends Phaser.Scene {
 
   private buildResourceNodes(): void {
     const isRainy = GameBus.gsm.state.weather === 'rainy';
-    const weaponTier = GameBus.gsm.state.upgrades.weapon;
-    const treeHits = weaponTier === 1 ? 4 : weaponTier === 2 ? 3 : 2;
+    const treeHits = getAxeHitsRequired(GameBus.gsm.state.upgrades.axe);
+    const oreHits = getPickaxeHitsRequired(GameBus.gsm.state.upgrades.pickaxe);
 
     const isAfternoon = GameBus.gsm.state.phase === 'afternoon';
     const castShiftX = isAfternoon ? 7 : 4;
@@ -1906,7 +2028,7 @@ export class WorldScene extends Phaser.Scene {
         shadow,
         label: `Gather ${ITEMS[sp.kind].name}`,
         hitCount: 0,
-        maxHits: 2,
+        maxHits: sp.kind === 'iron_scrap' || sp.kind === 'river_ore' ? oreHits : 2,
         depleted: false,
       });
     }
@@ -1956,9 +2078,67 @@ export class WorldScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
-    const dt = Math.min(delta, 50) / 1000;
+    const rawDt = Math.min(delta, 50) / 1000;
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+      return;
+    }
+    const dt = rawDt;
     this.animTime += dt;
     this.actionPunchTimer = Math.max(0, this.actionPunchTimer - dt);
+    this.holdSweepCooldown = Math.max(0, this.holdSweepCooldown - dt);
+    if (this.playerActionState) {
+      this.playerActionState.timer += dt;
+      if (this.playerActionState.timer >= this.playerActionState.duration) {
+        this.playerActionState = null;
+      }
+    }
+
+    // Sea-Pearl Ring passive stamina regeneration outdoors
+    const regenRate = GameBus.gsm.getDerivedGearStats().staminaRegenPerSec;
+    if (regenRate > 0 && GameBus.gsm.state.stamina < GameBus.gsm.state.maxStamina) {
+      this.staminaRegenAcc += regenRate * dt;
+      if (this.staminaRegenAcc >= 1) {
+        const gain = Math.floor(this.staminaRegenAcc);
+        this.staminaRegenAcc -= gain;
+        GameBus.gsm.state.stamina = Math.min(
+          GameBus.gsm.state.maxStamina,
+          GameBus.gsm.state.stamina + gain
+        );
+        GameBus.gsm.emit();
+      }
+    }
+
+    // Ambient Plaza Panday anvil sparks (638, 206)
+    if (this.zoneDef.id === 'plaza') {
+      this.anvilSparkTimer -= dt;
+      if (this.anvilSparkTimer <= 0) {
+        this.anvilSparkTimer = 1.8 + Math.random() * 1.4;
+        this.playActionFx('fx_anvil_spark', 638, 206, 20, 20, 0xffd166);
+      }
+    }
+
+    // Ambient Riverbank Mang Toto idle bobbing fishing line
+    if (this.fisherLineGfx) {
+      this.fisherLineGfx.clear();
+      if (this.zoneDef.id === 'river') {
+        const fisher = this.animatedNpcs.find((n) => n.landmarkId === 'npc_fisherman');
+        if (fisher && fisher.state === 'idle' && fisher.sprite.y >= 380) {
+          const rodTipX = fisher.sprite.x + 16;
+          const rodTipY = fisher.sprite.y - 16;
+          const bobX = Phaser.Math.Clamp(fisher.sprite.x + 34, 300, 466);
+          const bobY = Math.max(404, fisher.sprite.y + 42) + Math.sin(this.animTime * 3.1) * 2;
+          this.fisherLineGfx.lineStyle(1, 0xfff3dc, 0.72);
+          this.fisherLineGfx.lineBetween(rodTipX, rodTipY, bobX, bobY);
+          this.fisherLineGfx.fillStyle(0xe85545, 0.95);
+          this.fisherLineGfx.fillRect(Math.round(bobX - 2), Math.round(bobY - 2), 4, 3);
+          this.fisherLineGfx.fillStyle(0xffffff, 0.95);
+          this.fisherLineGfx.fillRect(Math.round(bobX - 2), Math.round(bobY + 1), 4, 2);
+        }
+      }
+    }
+
+    this.updateWorldDrops(dt);
 
     // Animated water shimmer
     this.waterAnimTimer += delta;
@@ -2345,11 +2525,14 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    // Hotbar shortcuts
+    // Hotbar shortcuts (1-7 + Q next seed)
     if (Phaser.Input.Keyboard.JustDown(this.keys.ONE)) GameBus.gsm.setEquippedSlot('hoe');
     if (Phaser.Input.Keyboard.JustDown(this.keys.TWO)) GameBus.gsm.setEquippedSlot('watering_can');
-    if (Phaser.Input.Keyboard.JustDown(this.keys.THREE)) GameBus.gsm.setEquippedSlot('weapon');
-    if (Phaser.Input.Keyboard.JustDown(this.keys.FOUR)) GameBus.gsm.setEquippedSlot('seed');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.THREE)) GameBus.gsm.setEquippedSlot('axe');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.FOUR)) GameBus.gsm.setEquippedSlot('pickaxe');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.FIVE)) GameBus.gsm.setEquippedSlot('weapon');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.SIX)) GameBus.gsm.setEquippedSlot('fishing_rod');
+    if (Phaser.Input.Keyboard.JustDown(this.keys.SEVEN)) GameBus.gsm.setEquippedSlot('seed');
     if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) {
       const next = GameBus.gsm.cycleSeed();
       GameBus.toast(`Seed: ${ITEMS[next].name}`);
@@ -2358,6 +2541,15 @@ export class WorldScene extends Phaser.Scene {
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+
+    // Active Riverbank Fishing State Machine (locks walk movement while line is out)
+    if (this.fishingState) {
+      this.updateFishing(dt);
+      this.updatePlayerVisual(false, dt);
+      this.updateNpcs(dt);
+      this.updateEnemies(dt);
+      return;
+    }
 
     // Movement input (Keyboard + Mobile virtual joystick)
     let mx = GameBus.mobile.moveX;
@@ -2370,6 +2562,7 @@ export class WorldScene extends Phaser.Scene {
     const len = Math.hypot(mx, my);
     const wantDash = Phaser.Input.Keyboard.JustDown(this.keys.SHIFT) || GameBus.mobile.dashPressed;
     const wantUse = Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || GameBus.mobile.usePressed;
+    const useHeld = this.keys.SPACE.isDown || this.pointerUseHeld || GameBus.mobile.useHeld;
     const wantInteract = Phaser.Input.Keyboard.JustDown(this.keys.E) || GameBus.mobile.interactPressed;
 
     // Seated resting state on outdoor benches (recovers +4 STA every 1.5s)
@@ -2421,9 +2614,34 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
+    // Hold-to-Charge upgraded Hoe / Watering Can
+    if (this.chargeActive) {
+      if (useHeld) {
+        this.chargeTime += dt;
+        const maxTier =
+          GameBus.gsm.state.equippedSlot === 'hoe'
+            ? GameBus.gsm.state.upgrades.hoe
+            : GameBus.gsm.state.upgrades.watering_can;
+        const targetLvl: 1 | 2 | 3 =
+          this.chargeTime >= 0.68 && maxTier >= 3
+            ? 3
+            : this.chargeTime >= 0.32 && maxTier >= 2
+              ? 2
+              : 1;
+        if (targetLvl > this.chargeLevel) {
+          this.chargeLevel = targetLvl;
+          GameBus.audio.play('charge');
+          this.spawnBurst(this.player.x, this.player.y - 16, 0xffe88c, 6, 16);
+          this.floatingText(this.player.x, this.player.y - 38, `Charge Lv.${targetLvl}`, '#ffe89c');
+        }
+      } else {
+        this.releaseChargedTool();
+      }
+    }
+
     // Dash
     GameBus.mobile.dashPressed = false;
-    if (wantDash && this.dashCooldown <= 0 && GameBus.gsm.spendStamina(4)) {
+    if (wantDash && this.dashCooldown <= 0 && !this.chargeActive && GameBus.gsm.spendStamina(4)) {
       this.dashTimer = 0.16;
       this.dashCooldown = 0.65;
       this.invulnTimer = Math.max(this.invulnTimer, 0.25);
@@ -2432,21 +2650,45 @@ export class WorldScene extends Phaser.Scene {
       this.spawnDustPuff(this.player.x, this.player.y + 1, 0xfff0c8);
     }
 
-    const baseSpeed = 98;
-    const vx = this.dashTimer > 0 ? this.dashDir.x * 235 : mx * baseSpeed;
-    const vy = this.dashTimer > 0 ? this.dashDir.y * 235 : my * baseSpeed;
+    const speedBonus = GameBus.gsm.getDerivedGearStats().moveSpeedBonusPct;
+    const baseSpeed = Math.round(98 * (1 + speedBonus / 100));
+    const speedScale = this.chargeActive ? 0.35 : 1;
+    const vx = this.dashTimer > 0 ? this.dashDir.x * 235 : mx * baseSpeed * speedScale;
+    const vy = this.dashTimer > 0 ? this.dashDir.y * 235 : my * baseSpeed * speedScale;
     if (this.dashTimer > 0) this.dashTimer = Math.max(0, this.dashTimer - dt);
 
     this.moveWithCollisions(vx * dt, vy * dt);
 
-    // Chef Sprite Orientation, Walk Bounce, Breathing, Dust & Dash Ghosts
+    // Chef Sprite Orientation, Action Pose, Glow Aura, Walk Bounce, Dust & Dash Ghosts
     this.updatePlayerVisual(len > 0.1 || this.dashTimer > 0, dt);
 
-    // Use Tool / Attack
+    // Use Tool / Start Charge / Attack
     GameBus.mobile.usePressed = false;
     if (wantUse) {
-      this.actionPunchTimer = 0.16;
-      this.useEquippedAction();
+      this.onUsePressStart();
+    } else if (
+      useHeld &&
+      !this.chargeActive &&
+      this.zoneDef.id === 'farm' &&
+      this.holdSweepCooldown <= 0 &&
+      GameBus.gsm.state.equippedSlot === 'seed'
+    ) {
+      const sweepPlot = this.getTargetFarmPlot();
+      if (sweepPlot?.ready) {
+        this.performHarvestPlot(sweepPlot);
+        this.holdSweepCooldown = 0.18;
+      } else if (sweepPlot && sweepPlot.tilled && !sweepPlot.seedId) {
+        const seedId = GameBus.gsm.cycleToAvailableSeed();
+        if (seedId) {
+          const res = GameBus.gsm.plantSeed(sweepPlot.tx, sweepPlot.ty, seedId);
+          if (res.ok) {
+            this.triggerActionPose('plant', 0.18);
+            GameBus.audio.play('till');
+            this.spawnBurst(sweepPlot.tx * 16 + 8, sweepPlot.ty * 16 + 8, 0xa8e07c, 5, 10);
+            this.holdSweepCooldown = 0.18;
+          }
+        }
+      }
     }
 
     // Interact
@@ -2613,12 +2855,33 @@ export class WorldScene extends Phaser.Scene {
           ? 'item_tool_water_copper'
           : 'item_tool_water';
     }
+    if (slot === 'axe') {
+      return st.upgrades.axe >= 3
+        ? 'item_tool_axe_steel'
+        : st.upgrades.axe === 2
+          ? 'item_tool_axe_iron'
+          : 'item_tool_axe';
+    }
+    if (slot === 'pickaxe') {
+      return st.upgrades.pickaxe >= 3
+        ? 'item_tool_pickaxe_steel'
+        : st.upgrades.pickaxe === 2
+          ? 'item_tool_pickaxe_iron'
+          : 'item_tool_pickaxe';
+    }
     if (slot === 'weapon') {
       return st.upgrades.weapon >= 3
         ? 'item_weapon_cleaver'
         : st.upgrades.weapon === 2
           ? 'item_weapon_machete'
           : 'item_weapon_spear';
+    }
+    if (slot === 'fishing_rod') {
+      return st.upgrades.fishing_rod >= 3
+        ? 'item_tool_rod_steel'
+        : st.upgrades.fishing_rod === 2
+          ? 'item_tool_rod_iron'
+          : 'item_tool_rod';
     }
     const seedKey = `item_${st.selectedSeed}`;
     return this.textures.exists(seedKey) ? seedKey : 'item_seed_garlic';
@@ -2636,7 +2899,7 @@ export class WorldScene extends Phaser.Scene {
       if (this.heldShowTimer <= 0) this.heldShowItemKey = null;
     }
 
-    // Proudly hold freshly harvested / foraged item overhead (Stardew style!)
+    // Proudly hold freshly harvested / foraged item overhead (Stardew style, zero rotation!)
     if (this.heldShowItemKey && this.heldShowTimer > 0) {
       const pop = this.heldShowTimer > 0.92 ? 1.18 : 1.0;
       const bob = Math.sin(this.animTime * 8) * 1.3;
@@ -2645,7 +2908,7 @@ export class WorldScene extends Phaser.Scene {
         .setVisible(true)
         .setFlipX(false)
         .setRotation(0)
-        .setDisplaySize(17 * pop, 17 * pop)
+        .setDisplaySize(Math.round(17 * pop), Math.round(17 * pop))
         .setPosition(this.player.x, this.player.y - 36 + bob)
         .setDepth(this.player.y + 4);
       return;
@@ -2658,39 +2921,39 @@ export class WorldScene extends Phaser.Scene {
     }
 
     const walkBob = moving ? Math.sin(this.walkAnimTimer * 16) * 1.4 : Math.sin(this.animTime * 3.5) * 0.5;
-    const swingRatio = this.actionPunchTimer > 0 ? Math.sin((this.actionPunchTimer / 0.16) * Math.PI) : 0;
+    const actionRatio = this.playerActionState
+      ? Math.sin(Math.min(1, this.playerActionState.timer / this.playerActionState.duration) * Math.PI)
+      : this.actionPunchTimer > 0
+        ? Math.sin((this.actionPunchTimer / 0.16) * Math.PI)
+        : 0;
+    const chargeShake = this.chargeActive ? Math.sin(this.animTime * 36) * (this.chargeLevel >= 3 ? 1.5 : 0.8) : 0;
     const isSeed = GameBus.gsm.state.equippedSlot === 'seed';
     const sz = isSeed ? 13 : 16;
 
     let ox = 10;
     let oy = -11 + walkBob;
-    let rot = -0.18 + swingRatio * 1.05;
     let flipX = false;
     let depthOff = 2;
 
     if (this.facing.x < 0) {
-      ox = -10 - swingRatio * 5;
-      oy = -11 + walkBob + swingRatio * 2;
+      ox = -10 - actionRatio * 7 + chargeShake;
+      oy = -11 + walkBob + actionRatio * 3;
       flipX = true;
-      rot = 0.18 - swingRatio * 1.05;
       depthOff = 2;
     } else if (this.facing.x > 0) {
-      ox = 10 + swingRatio * 5;
-      oy = -11 + walkBob + swingRatio * 2;
+      ox = 10 + actionRatio * 7 + chargeShake;
+      oy = -11 + walkBob + actionRatio * 3;
       flipX = false;
-      rot = -0.18 + swingRatio * 1.05;
       depthOff = 2;
     } else if (this.facing.y < 0) {
-      ox = 9;
-      oy = -14 + walkBob - swingRatio * 4;
+      ox = 9 + chargeShake;
+      oy = -14 + walkBob - actionRatio * 6;
       flipX = false;
-      rot = -0.35 - swingRatio * 0.7;
       depthOff = -1;
     } else {
-      ox = 9 + swingRatio * 2;
-      oy = -10 + walkBob + swingRatio * 4;
+      ox = 9 + actionRatio * 2 + chargeShake;
+      oy = -10 + walkBob + actionRatio * 6;
       flipX = false;
-      rot = 0.1 + swingRatio * 0.95;
       depthOff = 2;
     }
 
@@ -2698,9 +2961,9 @@ export class WorldScene extends Phaser.Scene {
       .setTexture(key)
       .setVisible(true)
       .setFlipX(flipX)
-      .setRotation(isSeed ? rot * 0.35 : rot)
+      .setRotation(0)
       .setDisplaySize(sz, sz)
-      .setPosition(this.player.x + ox, this.player.y + oy)
+      .setPosition(Math.round(this.player.x + ox), Math.round(this.player.y + oy))
       .setDepth(this.player.y + depthOff);
   }
 
@@ -2723,20 +2986,64 @@ export class WorldScene extends Phaser.Scene {
       this.stepDustTimer = 0.08;
     }
 
-    applyCharacterWalkPose({
-      sprite: this.player,
-      shadow: this.playerShadow,
-      sheetKey: this.playerSheetKey,
-      facing: this.facing,
-      moving,
-      walkTimer: this.walkAnimTimer,
-      animTime: this.animTime,
-      baseSize: 44,
-      dashing: this.dashTimer > 0,
-      dashDirX: this.dashDir.x,
-      actionPunchTimer: this.actionPunchTimer,
-    });
+    if (this.playerActionState) {
+      const actionSheetKey = getActiveChefActionSheetKey(this);
+      applyCharacterActionPose({
+        sprite: this.player,
+        shadow: this.playerShadow,
+        sheetKey: this.playerSheetKey,
+        actionSheetKey,
+        action: this.playerActionState.kind,
+        progress: Math.min(1, this.playerActionState.timer / this.playerActionState.duration),
+        facing: this.facing,
+        baseSize: 44,
+      });
+    } else {
+      applyCharacterWalkPose({
+        sprite: this.player,
+        shadow: this.playerShadow,
+        sheetKey: this.playerSheetKey,
+        facing: this.facing,
+        moving,
+        walkTimer: this.walkAnimTimer,
+        animTime: this.animTime,
+        baseSize: 44,
+        dashing: this.dashTimer > 0,
+        dashDirX: this.dashDir.x,
+        actionPunchTimer: this.actionPunchTimer,
+      });
+    }
     this.updatePlayerHeldItem(moving, dt);
+
+    // Glow Ring aura tracking player
+    if (this.playerGlowAura) {
+      const hasGlow = GameBus.gsm.getDerivedGearStats().hasGlowAura;
+      this.playerGlowAura.setVisible(hasGlow);
+      if (hasGlow) {
+        const pulse = Math.sin(this.animTime * 4) * 0.04;
+        this.playerGlowAura
+          .setPosition(this.player.x, this.player.y - 14)
+          .setAlpha(0.32 + pulse)
+          .setDepth(this.player.y - 2);
+      }
+    }
+
+    // Optional wearable hat overlay (active only when dedicated hat PNG is loaded)
+    if (this.playerHatSprite) {
+      const hatId = GameBus.gsm.state.equippedGear?.hat;
+      const wearKey = hatId ? EQUIPS[hatId]?.wearSpriteKey : undefined;
+      if (wearKey && this.textures.exists(wearKey)) {
+        const bob = moving ? Math.sin(this.walkAnimTimer * 12) * 1.5 : 0;
+        this.playerHatSprite
+          .setTexture(wearKey)
+          .setFlipX(this.facing.x < 0)
+          .setPosition(this.player.x, this.player.y - 24 - Math.abs(bob))
+          .setDepth(this.player.y + 3)
+          .setVisible(true);
+      } else {
+        this.playerHatSprite.setVisible(false);
+      }
+    }
 
     // Dash afterimage ghost trail
     if (this.dashTimer > 0) {
@@ -3029,20 +3336,427 @@ export class WorldScene extends Phaser.Scene {
     };
   }
 
+  private triggerActionPose(kind: CharacterActionKind, duration = 0.24): void {
+    this.playerActionState = { kind, timer: 0, duration };
+    this.actionPunchTimer = Math.max(this.actionPunchTimer, Math.min(duration, 0.16));
+  }
+
+  private playActionFx(
+    prefix: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fallbackColor: number,
+    flipX = false,
+    flipY = false
+  ): void {
+    const firstKey = `${prefix}_0`;
+    if (this.textures.exists(firstKey)) {
+      const fx = this.add
+        .image(Math.round(x), Math.round(y), firstKey)
+        .setDisplaySize(w, h)
+        .setFlipX(flipX)
+        .setFlipY(flipY)
+        .setDepth(Math.max(40, y + 40));
+      let frame = 0;
+      const timer = this.time.addEvent({
+        delay: 62,
+        repeat: 3,
+        callback: () => {
+          frame += 1;
+          const nextKey = `${prefix}_${frame}`;
+          if (frame < 4 && this.textures.exists(nextKey)) {
+            fx.setTexture(nextKey);
+          } else {
+            fx.destroy();
+            timer.remove(false);
+          }
+        },
+      });
+      return;
+    }
+    if (prefix === 'fx_slash' && this.textures.exists('fx_slash')) {
+      const slash = this.add
+        .image(Math.round(x), Math.round(y), 'fx_slash')
+        .setDisplaySize(w, h)
+        .setFlipX(flipX)
+        .setFlipY(flipY)
+        .setRotation(0)
+        .setDepth(this.player.y + 40);
+      this.tweens.add({
+        targets: slash,
+        alpha: 0,
+        scaleX: slash.scaleX * 1.18,
+        scaleY: slash.scaleY * 1.18,
+        duration: 140,
+        onComplete: () => slash.destroy(),
+      });
+      return;
+    }
+    this.spawnBurst(x, y, fallbackColor, 6, 15);
+  }
+
+  private spawnWorldDrop(itemId: ItemId, x: number, y: number): void {
+    const texKey = `item_${itemId}`;
+    if (!this.textures.exists(texKey)) return;
+    const shadow = this.add
+      .image(x, y + 2, 'fx_shadow')
+      .setDisplaySize(12, 4)
+      .setAlpha(0.55)
+      .setDepth(y - 1);
+    const sprite = this.add
+      .image(x, y - 6, texKey)
+      .setDisplaySize(14, 14)
+      .setDepth(y + 18);
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 28 + Math.random() * 26;
+    this.worldDrops.push({
+      itemId,
+      sprite,
+      shadow,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd * 0.65,
+      z: 6,
+      vz: 68 + Math.random() * 26,
+      age: 0,
+      collected: false,
+    });
+  }
+
+  private updateWorldDrops(dt: number): void {
+    if (this.worldDrops.length === 0) return;
+    const magR = GameBus.gsm.getDerivedGearStats().magnetRadius;
+    for (let i = this.worldDrops.length - 1; i >= 0; i--) {
+      const d = this.worldDrops[i];
+      if (d.collected) continue;
+      d.age += dt;
+      if (d.z > 0 || d.vz > 0) {
+        d.sprite.x += d.vx * dt;
+        d.sprite.y += d.vy * dt;
+        d.z += d.vz * dt;
+        d.vz -= 240 * dt;
+        if (d.z <= 0) {
+          d.z = 0;
+          d.vz = Math.abs(d.vz) > 22 ? -d.vz * 0.42 : 0;
+          d.vx *= 0.55;
+          d.vy *= 0.55;
+        }
+      }
+      const dx = this.player.x - d.sprite.x;
+      const dy = this.player.y - 6 - d.sprite.y;
+      const dist = Math.hypot(dx, dy);
+      if (d.age > 0.35 && dist < magR) {
+        const pull = 190 * (1 - Math.min(0.6, dist / Math.max(1, magR)) * 0.5);
+        d.sprite.x += (dx / Math.max(1, dist)) * pull * dt;
+        d.sprite.y += (dy / Math.max(1, dist)) * pull * dt;
+      }
+      const bob = d.z === 0 ? Math.sin(this.animTime * 6 + i) * 1.4 : 0;
+      d.shadow.setPosition(d.sprite.x, d.sprite.y + d.z + 4).setDepth(d.sprite.y - 1);
+      d.sprite.setPosition(d.sprite.x, d.sprite.y - d.z + bob).setDepth(d.sprite.y + 18);
+
+      if ((d.age > 0.4 && dist < 14) || d.age > 3.2) {
+        d.collected = true;
+        this.spawnBurst(d.sprite.x, d.sprite.y, 0xffe88c, 4, 10);
+        d.sprite.destroy();
+        d.shadow.destroy();
+        this.worldDrops.splice(i, 1);
+      }
+    }
+  }
+
+  private getTargetFarmPlot(): CropPlotState | undefined {
+    if (this.zoneDef.id !== 'farm') return undefined;
+    const { tx, ty } = this.getTargetTile();
+    const front = GameBus.gsm.getPlot(tx, ty);
+    const under = GameBus.gsm.getPlot(Math.floor(this.player.x / 16), Math.floor(this.player.y / 16));
+    if (front?.ready) return front;
+    if (under?.ready) return under;
+    return front ?? under;
+  }
+
+  private performHarvestPlot(plot: CropPlotState): void {
+    const res = GameBus.gsm.harvestPlot(plot.tx, plot.ty);
+    if (!res.ok || !res.cropId) return;
+    const qty = res.qty ?? 1;
+    this.triggerActionPose('plant', 0.22);
+    this.showPickedItem(res.cropId);
+    for (let i = 0; i < qty; i++) {
+      this.spawnWorldDrop(res.cropId, plot.tx * 16 + 8, plot.ty * 16 + 6);
+    }
+    GameBus.audio.play('harvest');
+    this.spawnBurst(plot.tx * 16 + 8, plot.ty * 16 + 6, 0xffe484, 7, 16);
+    GameBus.toast(res.message);
+    this.floatingText(
+      plot.tx * 16 + 8,
+      plot.ty * 16,
+      `+${qty} ${ITEMS[res.cropId].name}`,
+      '#ffe89c'
+    );
+  }
+
+  private isNearRefillWater(): boolean {
+    if (this.zoneDef.id === 'plaza') {
+      return (
+        this.player.x >= 315 &&
+        this.player.x <= 455 &&
+        this.player.y >= 215 &&
+        this.player.y <= 325
+      );
+    }
+    if (this.zoneDef.id === 'river') {
+      return this.player.y >= 324;
+    }
+    return false;
+  }
+
+  private canCastFishingRod(): boolean {
+    if (this.zoneDef.id !== 'river') return false;
+    const onPier =
+      this.player.x >= 316 &&
+      this.player.x <= 452 &&
+      this.player.y >= 316 &&
+      this.player.y <= 468;
+    const onShore = this.player.y >= 324;
+    return onPier || onShore;
+  }
+
+  private pickFishSpecies(): 'fish_bangus' | 'fish_tilapia' | 'fish_sugpo' {
+    const bonus = getFishingBonus(GameBus.gsm.state.upgrades.fishing_rod);
+    const r = Math.random();
+    if (r < bonus.rareOdds) return 'fish_sugpo';
+    if (r < bonus.rareOdds + 0.48) return 'fish_bangus';
+    return 'fish_tilapia';
+  }
+
+  public startFishingDemo(): void {
+    if (this.zoneDef.id !== 'river') return;
+    GameBus.gsm.setEquippedSlot('fishing_rod');
+    this.facing = { x: 0, y: 1 };
+    if (this.player.y < 380) {
+      this.player.setPosition(384, 424);
+      this.playerShadow.setPosition(384, 427);
+    }
+    this.startFishing(true);
+  }
+
+  private startFishing(jumpToReel = false): void {
+    if (this.fishingState) return;
+    const bonus = getFishingBonus(GameBus.gsm.state.upgrades.fishing_rod);
+    const ringBonus = GameBus.gsm.getDerivedGearStats().fishingBonusPct / 100;
+    const bobX = Phaser.Math.Clamp(this.player.x + this.facing.x * 46, 80, 688);
+    const bobY = Phaser.Math.Clamp(
+      Math.max(410, this.player.y + (this.facing.y >= 0 ? 44 : 30)),
+      392,
+      490
+    );
+    const lineGfx = this.add.graphics().setDepth(9650);
+    const barGfx = this.add.graphics().setDepth(9720);
+    this.triggerActionPose('fish_cast', 0.32);
+    GameBus.audio.play('cast');
+    this.playActionFx('fx_fish_ripple', bobX, bobY, 26, 12, 0xb8f4ff);
+    this.fishingState = {
+      phase: jumpToReel ? 'reeling' : 'casting',
+      timer: jumpToReel ? 0 : 0.3,
+      bobX,
+      bobY,
+      fishSpecies: this.pickFishSpecies(),
+      barPos: 0.35,
+      barVel: 0,
+      barSize: Math.min(0.42, 0.23 * (bonus.barSizeMult + ringBonus)),
+      fishPos: 0.42,
+      fishTarget: 0.68,
+      fishTimer: 1.0,
+      progress: jumpToReel ? 0.56 : 0.26,
+      lineGfx,
+      barGfx,
+    };
+    GameBus.setPrompt({ key: 'SPACE', text: jumpToReel ? 'Hold Space / Tap to reel!' : 'Waiting for bite...' });
+  }
+
+  private cancelFishing(): void {
+    if (!this.fishingState) return;
+    this.fishingState.lineGfx.destroy();
+    this.fishingState.barGfx.destroy();
+    this.fishingState = null;
+  }
+
+  private updateFishing(dt: number): void {
+    const fs = this.fishingState;
+    if (!fs) return;
+    const useJust = Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || GameBus.mobile.usePressed;
+    const useHeld = this.keys.SPACE.isDown || this.pointerUseHeld || GameBus.mobile.useHeld;
+    const cancel = this.escKey && Phaser.Input.Keyboard.JustDown(this.escKey);
+    GameBus.mobile.usePressed = false;
+    if (cancel) {
+      this.cancelFishing();
+      GameBus.toast('Reeled in early.');
+      return;
+    }
+
+    const bonus = getFishingBonus(GameBus.gsm.state.upgrades.fishing_rod);
+    const ringBonus = GameBus.gsm.getDerivedGearStats().fishingBonusPct / 100;
+    const bobOffsetY = fs.phase === 'bite' ? Math.sin(this.animTime * 28) * 3.5 : Math.sin(this.animTime * 3.5) * 1.5;
+
+    // Fishing line & bobber
+    fs.lineGfx.clear();
+    fs.lineGfx.lineStyle(1, 0xfff3dc, 0.9);
+    fs.lineGfx.lineBetween(this.player.x + 10, this.player.y - 14, fs.bobX, fs.bobY + bobOffsetY);
+    fs.lineGfx.fillStyle(fs.phase === 'bite' ? 0xffe066 : 0xe85545, 1);
+    fs.lineGfx.fillRect(Math.round(fs.bobX - 3), Math.round(fs.bobY + bobOffsetY - 3), 6, 4);
+    fs.lineGfx.fillStyle(0xffffff, 1);
+    fs.lineGfx.fillRect(Math.round(fs.bobX - 3), Math.round(fs.bobY + bobOffsetY + 1), 6, 2);
+
+    fs.barGfx.clear();
+
+    if (fs.phase === 'casting') {
+      fs.timer -= dt;
+      if (fs.timer <= 0) {
+        fs.phase = 'waiting';
+        fs.timer = Math.max(1.0, (2.4 + Math.random() * 1.8) / (bonus.biteSpeedMult + ringBonus));
+      }
+      return;
+    }
+
+    if (fs.phase === 'waiting') {
+      fs.timer -= dt;
+      if (useJust) {
+        this.cancelFishing();
+        GameBus.toast('Line pulled in too early.');
+        return;
+      }
+      if (fs.timer <= 0) {
+        fs.phase = 'bite';
+        fs.timer = 1.25;
+        GameBus.audio.play('splash');
+        this.playActionFx('fx_fish_ripple', fs.bobX, fs.bobY, 32, 14, 0xd8f8ff);
+        this.floatingText(this.player.x, this.player.y - 42, '!', '#ffe066');
+        GameBus.setPrompt({ key: 'SPACE', text: 'Hook it now!' });
+      }
+      return;
+    }
+
+    if (fs.phase === 'bite') {
+      fs.timer -= dt;
+      if (useJust || useHeld) {
+        fs.phase = 'reeling';
+        GameBus.audio.play('splash');
+        GameBus.setPrompt({ key: 'SPACE', text: 'Hold Space / Tap to keep fish in bar!' });
+        return;
+      }
+      if (fs.timer <= 0) {
+        this.cancelFishing();
+        GameBus.toast('The fish got away!');
+      }
+      return;
+    }
+
+    // Reeling Stardew vertical catch bar!
+    this.triggerActionPose('fish_reel', 0.16);
+    fs.fishTimer -= dt;
+    if (fs.fishTimer <= 0) {
+      fs.fishTimer = 0.7 + Math.random() * 0.9;
+      fs.fishTarget = Phaser.Math.FloatBetween(0.08, 0.88);
+    }
+    const fishDiff = fs.fishTarget - fs.fishPos;
+    fs.fishPos += Math.sign(fishDiff) * Math.min(Math.abs(fishDiff), 0.36 * dt);
+
+    fs.barVel += (useHeld ? 1.85 : -1.45) * dt;
+    fs.barVel = Phaser.Math.Clamp(fs.barVel, -1.1, 1.1);
+    fs.barPos += fs.barVel * dt;
+    if (fs.barPos < 0) {
+      fs.barPos = 0;
+      fs.barVel = 0;
+    } else if (fs.barPos + fs.barSize > 1) {
+      fs.barPos = 1 - fs.barSize;
+      fs.barVel = 0;
+    }
+
+    const inside = fs.fishPos >= fs.barPos && fs.fishPos <= fs.barPos + fs.barSize;
+    fs.progress = Phaser.Math.Clamp(fs.progress + (inside ? 0.36 : -0.18) * dt, 0, 1);
+
+    // Draw carved-wood vertical catch gauge beside player, clear of prompt pill & hotbar
+    const gx = Math.round(this.player.x + 28);
+    const gy = Math.round(this.player.y - 96);
+    const gw = 14;
+    const gh = 68;
+    fs.barGfx.fillStyle(0x24130b, 0.94);
+    fs.barGfx.fillRect(gx - 2, gy - 2, gw + 10, gh + 4);
+    fs.barGfx.fillStyle(0x215b6d, 0.95);
+    fs.barGfx.fillRect(gx, gy, gw, gh);
+    // Catch bar
+    const barH = Math.round(fs.barSize * gh);
+    const barY = Math.round(gy + gh - (fs.barPos + fs.barSize) * gh);
+    fs.barGfx.fillStyle(inside ? 0x67d36c : 0xe3b84f, 0.92);
+    fs.barGfx.fillRect(gx + 1, barY, gw - 2, barH);
+    // Fish pip
+    const fy = Math.round(gy + gh - fs.fishPos * gh);
+    fs.barGfx.fillStyle(0xfff5d4, 1);
+    fs.barGfx.fillRect(gx + 2, fy - 3, gw - 4, 6);
+    fs.barGfx.fillStyle(0x24130b, 1);
+    fs.barGfx.fillRect(gx + 4, fy - 1, 2, 2);
+    // Side progress fill
+    const pH = Math.round(fs.progress * gh);
+    fs.barGfx.fillStyle(0x3a2013, 1);
+    fs.barGfx.fillRect(gx + gw + 2, gy, 4, gh);
+    fs.barGfx.fillStyle(inside ? 0x73e072 : 0xf4c452, 1);
+    fs.barGfx.fillRect(gx + gw + 2, gy + gh - pH, 4, pH);
+
+    if (fs.progress >= 1) {
+      const species = fs.fishSpecies;
+      const fx = fs.bobX;
+      const fyW = fs.bobY;
+      this.cancelFishing();
+      const res = GameBus.gsm.recordFishCatch(species);
+      this.showPickedItem(species);
+      this.spawnWorldDrop(species, fx, fyW);
+      GameBus.audio.play('fanfare');
+      this.floatingText(this.player.x, this.player.y - 42, `+1 ${ITEMS[species].name}!`, '#ffe89c');
+      GameBus.toast(res.message);
+      const leap = this.add.image(fx, fyW, `item_${species}`).setDisplaySize(16, 16).setDepth(9600);
+      this.tweens.add({
+        targets: leap,
+        x: this.player.x,
+        y: this.player.y - 30,
+        duration: 380,
+        ease: 'Sine.Out',
+        onComplete: () => leap.destroy(),
+      });
+    } else if (fs.progress <= 0) {
+      this.cancelFishing();
+      GameBus.audio.play('error');
+      GameBus.toast('Line snapped — the fish slipped away.');
+    }
+  }
+
   private updateTileCursor(): void {
     this.tileCursor.clear();
     if (this.zoneDef.id !== 'farm') return;
     const slot = GameBus.gsm.state.equippedSlot;
-    if (slot === 'weapon') return;
+    if (slot === 'weapon' || slot === 'axe' || slot === 'pickaxe' || slot === 'fishing_rod') return;
     const { tx, ty } = this.getTargetTile();
     let cells = [{ tx, ty }];
     if (slot === 'hoe') {
-      cells = GameBus.gsm.getHoeArea(tx, ty, this.facing.x, this.facing.y);
+      cells = GameBus.gsm.getHoeArea(
+        tx,
+        ty,
+        this.facing.x,
+        this.facing.y,
+        this.chargeActive ? this.chargeLevel : undefined
+      );
     } else if (slot === 'watering_can') {
-      cells = GameBus.gsm.getWaterArea(tx, ty, this.facing.x, this.facing.y);
+      cells = GameBus.gsm.getWaterArea(
+        tx,
+        ty,
+        this.facing.x,
+        this.facing.y,
+        this.chargeActive ? this.chargeLevel : undefined
+      );
     }
 
-    this.tileCursor.lineStyle(2, 0xffe066, 0.9);
+    const pulse = this.chargeActive ? 0.65 + Math.sin(this.animTime * 16) * 0.3 : 0.9;
+    const color = this.chargeActive && this.chargeLevel >= 3 ? 0xffb347 : 0xffe066;
+    this.tileCursor.lineStyle(2, color, pulse);
     for (const c of cells) {
       if (GameBus.gsm.getPlot(c.tx, c.ty)) {
         this.tileCursor.strokeRect(c.tx * 16 + 1, c.ty * 16 + 1, 14, 14);
@@ -3050,24 +3764,81 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  private useEquippedAction(): void {
+  private onUsePressStart(): void {
+    const slot = GameBus.gsm.state.equippedSlot;
+    if (this.zoneDef.id === 'farm') {
+      const plot = this.getTargetFarmPlot();
+      if (plot?.ready) {
+        this.performHarvestPlot(plot);
+        return;
+      }
+      if (
+        (slot === 'hoe' && GameBus.gsm.state.upgrades.hoe >= 2) ||
+        (slot === 'watering_can' && GameBus.gsm.state.upgrades.watering_can >= 2)
+      ) {
+        this.chargeActive = true;
+        this.chargeTime = 0;
+        this.chargeLevel = 1;
+        return;
+      }
+    }
+    this.useEquippedAction(1);
+  }
+
+  private releaseChargedTool(): void {
+    if (!this.chargeActive) return;
+    const lvl = this.chargeLevel;
+    this.chargeActive = false;
+    this.chargeTime = 0;
+    this.chargeLevel = 1;
+    this.useEquippedAction(lvl);
+  }
+
+  private useEquippedAction(chargeLevel?: 1 | 2 | 3): void {
     const slot = GameBus.gsm.state.equippedSlot;
     const { tx, ty } = this.getTargetTile();
 
     // Always allow harvesting a ready crop directly when pressing Use
     if (this.zoneDef.id === 'farm') {
-      const plot = GameBus.gsm.getPlot(tx, ty) ?? GameBus.gsm.getPlot(Math.floor(this.player.x / 16), Math.floor(this.player.y / 16));
+      const plot = this.getTargetFarmPlot();
       if (plot?.ready) {
-        const res = GameBus.gsm.harvestPlot(plot.tx, plot.ty);
-        if (res.ok) {
-          if (res.cropId) this.showPickedItem(res.cropId);
-          GameBus.audio.play('harvest');
-          this.spawnBurst(plot.tx * 16 + 8, plot.ty * 16 + 6, 0xffe484, 7, 16);
-          GameBus.toast(res.message);
-          this.floatingText(plot.tx * 16 + 8, plot.ty * 16, `+1 ${ITEMS[res.cropId!].name}`, '#ffe89c');
-        }
+        this.performHarvestPlot(plot);
         return;
       }
+    }
+
+    if (slot === 'fishing_rod') {
+      if (this.canCastFishingRod()) {
+        this.startFishing(false);
+      } else {
+        GameBus.toast('Head to the Riverbank shoreline or pier to cast your rod.');
+      }
+      return;
+    }
+
+    if (slot === 'axe') {
+      this.triggerActionPose('swing', 0.24);
+      GameBus.audio.play('swing');
+      this.playActionFx('fx_slash', this.player.x + this.facing.x * 20, this.player.y + this.facing.y * 16 - 10, 28, 28, 0xd4b88c, this.facing.x < 0);
+      this.tryHitNearbyNode();
+      return;
+    }
+
+    if (slot === 'pickaxe') {
+      this.triggerActionPose('swing', 0.24);
+      GameBus.audio.play('mine');
+      this.playActionFx('fx_anvil_spark', this.player.x + this.facing.x * 20, this.player.y + this.facing.y * 16 - 10, 24, 24, 0xffe08a, this.facing.x < 0);
+      this.tryHitNearbyNode();
+      return;
+    }
+
+    if (slot === 'watering_can' && this.isNearRefillWater()) {
+      GameBus.gsm.refillWateringCan();
+      this.triggerActionPose('water', 0.26);
+      GameBus.audio.play('water');
+      this.playActionFx('fx_water_splash', this.player.x + this.facing.x * 16, this.player.y + this.facing.y * 12, 24, 24, 0x8ad8ff);
+      GameBus.toast(`Watering can refilled (${GameBus.gsm.state.waterLevel}/${GameBus.gsm.state.maxWaterLevel})`);
+      return;
     }
 
     if (slot === 'weapon' || this.zoneDef.id === 'forest' || this.zoneDef.id === 'river') {
@@ -3079,11 +3850,12 @@ export class WorldScene extends Phaser.Scene {
 
     if (this.zoneDef.id === 'farm') {
       if (slot === 'hoe') {
-        const res = GameBus.gsm.tillTiles(tx, ty, this.facing.x, this.facing.y);
+        const res = GameBus.gsm.tillTiles(tx, ty, this.facing.x, this.facing.y, chargeLevel);
+        this.triggerActionPose('swing', 0.22);
         if (res.ok) {
           GameBus.audio.play('till');
-          this.spawnBurst(tx * 16 + 8, ty * 16 + 8, 0x8f5b2e, 6, 12);
-          this.floatingText(tx * 16 + 8, ty * 16, 'Tilled', '#f7d794');
+          this.playActionFx('fx_dirt_poof', tx * 16 + 8, ty * 16 + 8, 22, 22, 0x8f5b2e);
+          this.floatingText(tx * 16 + 8, ty * 16, res.count > 1 ? `Tilled ${res.count}` : 'Tilled', '#f7d794');
         } else {
           if (!this.tryHitNearbyNode()) {
             GameBus.toast(res.message);
@@ -3092,19 +3864,26 @@ export class WorldScene extends Phaser.Scene {
         return;
       }
       if (slot === 'watering_can') {
-        const res = GameBus.gsm.waterTiles(tx, ty, this.facing.x, this.facing.y);
+        const res = GameBus.gsm.waterTiles(tx, ty, this.facing.x, this.facing.y, chargeLevel);
+        this.triggerActionPose('water', 0.24);
         if (res.ok) {
           GameBus.audio.play('water');
-          this.spawnBurst(tx * 16 + 8, ty * 16 + 8, 0x8ad8ff, 6, 14);
-          this.floatingText(tx * 16 + 8, ty * 16, 'Watered', '#9fe6ff');
+          this.playActionFx('fx_water_splash', tx * 16 + 8, ty * 16 + 8, 22, 22, 0x8ad8ff);
+          this.floatingText(tx * 16 + 8, ty * 16, res.count > 1 ? `Watered ${res.count}` : 'Watered', '#9fe6ff');
         } else {
           GameBus.toast(res.message);
         }
         return;
       }
       if (slot === 'seed') {
-        const res = GameBus.gsm.plantSeed(tx, ty);
+        const avail = GameBus.gsm.cycleToAvailableSeed();
+        if (!avail) {
+          GameBus.toast('Out of seeds! Visit the Town Wet Market.');
+          return;
+        }
+        const res = GameBus.gsm.plantSeed(tx, ty, avail);
         if (res.ok) {
+          this.triggerActionPose('plant', 0.2);
           GameBus.audio.play('till');
           this.spawnBurst(tx * 16 + 8, ty * 16 + 8, 0xa8e07c, 5, 10);
           this.floatingText(tx * 16 + 8, ty * 16, res.message, '#b8f7a6');
@@ -3121,32 +3900,36 @@ export class WorldScene extends Phaser.Scene {
   private performSlash(): void {
     if (this.attackCooldown > 0) return;
     this.attackCooldown = 0.28;
+    this.triggerActionPose('swing', 0.22);
     GameBus.audio.play('swing');
 
     const reach = GameBus.gsm.state.upgrades.weapon >= 2 ? 28 : 24;
     const sx = this.player.x + this.facing.x * reach;
     const sy = this.player.y + this.facing.y * reach;
 
-    const slash = this.add
-      .image(sx, sy - 10, 'fx_slash')
-      .setDisplaySize(GameBus.gsm.state.upgrades.weapon >= 2 ? 38 : 30, 30)
-      .setDepth(this.player.y + 40);
-    slash.setRotation(Math.atan2(this.facing.y, this.facing.x));
-    this.tweens.add({
-      targets: slash,
-      alpha: 0,
-      scaleX: slash.scaleX * 1.2,
-      scaleY: slash.scaleY * 1.2,
-      duration: 140,
-      onComplete: () => slash.destroy(),
-    });
+    this.playActionFx(
+      'fx_slash',
+      sx,
+      sy - 10,
+      GameBus.gsm.state.upgrades.weapon >= 2 ? 38 : 30,
+      30,
+      0xffe09c,
+      this.facing.x < 0,
+      this.facing.y < 0
+    );
 
-    // Hit enemies
-    const dmgBase = getWeaponDamage(GameBus.gsm.state.upgrades.weapon);
+    // Hit enemies with weapon tier, Ember Ring bonus & 40ms crit hit-stop
+    const gear = GameBus.gsm.getDerivedGearStats();
+    const dmgBase = Math.round(
+      getWeaponDamage(GameBus.gsm.state.upgrades.weapon) * (1 + gear.weaponDamageBonusPct / 100)
+    );
+    const critChance =
+      (GameBus.gsm.state.upgrades.weapon >= 3 ? 0.35 : 0.08) +
+      (gear.hasEmberCrit ? 0.15 : 0);
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (Math.hypot(e.sprite.x - sx, e.sprite.y - sy) <= 32) {
-        const isCrit = GameBus.gsm.state.upgrades.weapon >= 3 && Math.random() < 0.35;
+        const isCrit = Math.random() < critChance;
         const dmg = isCrit ? Math.round(dmgBase * 1.5) : dmgBase;
         e.hp -= dmg;
         e.hitFlash = 0.16;
@@ -3154,15 +3937,30 @@ export class WorldScene extends Phaser.Scene {
         e.vx = Math.cos(pushAngle) * 140;
         e.vy = Math.sin(pushAngle) * 140;
         GameBus.audio.play('hit');
-        this.spawnBurst(e.sprite.x, e.sprite.y - 12, isCrit ? 0xffe066 : 0xffdfc4, 6, 18);
-        this.cameras.main.shake(75, 0.0028);
-        this.floatingText(e.sprite.x, e.sprite.y - e.baseSize * 0.8, isCrit ? `Crit ${dmg}` : `-${dmg}`, isCrit ? '#ffe066' : '#ffffff');
+        this.spawnBurst(
+          e.sprite.x,
+          e.sprite.y - 12,
+          isCrit && gear.hasEmberCrit ? 0xff7b29 : isCrit ? 0xffe066 : 0xffdfc4,
+          isCrit ? 10 : 6,
+          isCrit ? 22 : 18
+        );
+        if (isCrit) this.hitStopTimer = 0.04;
+        this.cameras.main.shake(75, isCrit ? 0.004 : 0.0028);
+        this.floatingText(
+          e.sprite.x,
+          e.sprite.y - e.baseSize * 0.8,
+          isCrit ? `Crit ${dmg}` : `-${dmg}`,
+          isCrit && gear.hasEmberCrit ? '#ff944d' : isCrit ? '#ffe066' : '#ffffff'
+        );
         e.hpBar.setVisible(true);
         e.hpBar.setDisplaySize(Math.max(0, (e.hp / e.maxHp) * 24), 3);
 
         if (e.hp <= 0) {
           const drops = GameBus.gsm.recordEnemyDefeat(e.species);
           const names = drops.map((d) => ITEMS[d].name).join(', ');
+          for (const dropId of drops) {
+            this.spawnWorldDrop(dropId, e.sprite.x, e.sprite.y - 6);
+          }
           this.spawnBurst(e.sprite.x, e.sprite.y - 10, 0xffe89c, 9, 24);
           GameBus.toast(`Hunted ${e.species.replace('_', ' ')} — got ${names}`);
           this.floatingText(e.sprite.x, e.sprite.y - e.baseSize * 0.9, `+${names}`, '#ffe89c');
@@ -3191,11 +3989,12 @@ export class WorldScene extends Phaser.Scene {
           return true;
         }
         n.hitCount += 1;
-        GameBus.audio.play(n.kind === 'tree' ? 'chop' : 'hit');
+        const isOre = n.itemId === 'iron_scrap' || n.itemId === 'river_ore';
+        GameBus.audio.play(n.kind === 'tree' ? 'chop' : isOre ? 'mine' : 'hit');
         this.spawnBurst(
           n.x,
           n.y - (n.kind === 'tree' ? 20 : 8),
-          n.kind === 'tree' ? 0x8dc262 : 0xe8d0a0,
+          n.kind === 'tree' ? 0x8dc262 : isOre ? 0xffe08a : 0xe8d0a0,
           n.kind === 'tree' ? 7 : 5,
           16
         );
@@ -3212,7 +4011,7 @@ export class WorldScene extends Phaser.Scene {
           this.floatingText(
             n.x,
             n.y - (n.kind === 'tree' ? 46 : 18),
-            n.kind === 'tree' ? `Chop ${n.hitCount}/${n.maxHits}` : 'Hit again',
+            n.kind === 'tree' ? `Chop ${n.hitCount}/${n.maxHits}` : `Hit ${n.hitCount}/${n.maxHits}`,
             '#ffe89c'
           );
         }
@@ -3264,6 +4063,9 @@ export class WorldScene extends Phaser.Scene {
           this.spawnBurst(n.x + fallDir * 18, n.y - 6, 0xbfa37c, 9, 18);
         },
       });
+      for (let d = 0; d < Math.min(3, res.qty); d++) {
+        this.spawnWorldDrop('hardwood', n.x, n.y - 8);
+      }
       GameBus.audio.play('harvest');
       this.spawnBurst(n.x, n.y - 18, 0xc7e892, 10, 20);
       GameBus.toast(res.message);
@@ -3288,6 +4090,7 @@ export class WorldScene extends Phaser.Scene {
       });
       GameBus.audio.play('harvest');
       this.showPickedItem('saba_banana');
+      this.spawnWorldDrop('saba_banana', n.x, n.y - 12);
       this.spawnBurst(n.x, n.y - 30, 0xffe066, 9, 18);
       GameBus.toast(res.message);
       this.floatingText(n.x, n.y - 48, `+${res.qty} Saba Banana`, '#ffe588');
@@ -3312,6 +4115,7 @@ export class WorldScene extends Phaser.Scene {
       });
       GameBus.audio.play('harvest');
       this.showPickedItem(kind);
+      this.spawnWorldDrop(kind, n.x, n.y - 12);
       this.spawnBurst(n.x, n.y - 32, kind === 'tamarind' ? 0xd99e46 : 0xeef5d8, 9, 18);
       GameBus.toast(res.message);
       this.floatingText(
@@ -3329,21 +4133,27 @@ export class WorldScene extends Phaser.Scene {
       if (GameBus.gsm.collectForage(n.id, n.itemId, qty)) {
         GameBus.audio.play('harvest');
         this.showPickedItem(n.itemId);
+        this.spawnWorldDrop(n.itemId, n.x, n.y - 6);
         this.spawnBurst(n.x, n.y - 6, 0xc7f0a8, 7, 16);
         const rainNote = n.itemId === 'kabute' && isRainy ? ' (Rain-fresh Kabute!)' : '';
         GameBus.toast(`Foraged ${qty}× ${ITEMS[n.itemId].name}${rainNote}`);
         this.floatingText(n.x, n.y - 16, `+${qty} ${ITEMS[n.itemId].name}`, '#b8f7a6');
       }
     } else {
+      const before = GameBus.gsm.getItemCount(n.itemId);
       if (!GameBus.gsm.collectScavenge(n.id, n.itemId, 2)) {
         GameBus.toast('Too tired to gather materials.');
         return;
       }
+      const gained = Math.max(2, GameBus.gsm.getItemCount(n.itemId) - before);
       GameBus.audio.play('harvest');
       this.showPickedItem(n.itemId);
+      for (let d = 0; d < Math.min(3, gained); d++) {
+        this.spawnWorldDrop(n.itemId, n.x, n.y - 6);
+      }
       this.spawnBurst(n.x, n.y - 8, 0xffe09c, 8, 18);
-      GameBus.toast(`Gathered 2× ${ITEMS[n.itemId].name}`);
-      this.floatingText(n.x, n.y - 16, `+2 ${ITEMS[n.itemId].name}`, '#ffe89c');
+      GameBus.toast(`Gathered ${gained}× ${ITEMS[n.itemId].name}`);
+      this.floatingText(n.x, n.y - 16, `+${gained} ${ITEMS[n.itemId].name}`, '#ffe89c');
     }
     n.sprite.destroy();
     n.shadow.destroy();
@@ -3522,9 +4332,31 @@ export class WorldScene extends Phaser.Scene {
         if (e.stateTimer <= 0) e.state = 'patrol';
       }
 
-      // Apply velocity gently within dynamic map limits (keeping River Crabs off water!)
-      const nx = Phaser.Math.Clamp(e.sprite.x + e.vx * dt, 24, worldW - 24);
-      const ny = Phaser.Math.Clamp(e.sprite.y + e.vy * dt, 32, maxY);
+      // Apply velocity with axis-separated solid collisions & River Crab pier clamping
+      const baseMaxY = this.zoneDef.id === 'river' ? 20.8 * 16 : maxY;
+      const hitAt = (tx: number, ty: number): boolean => {
+        const rect = new Phaser.Geom.Rectangle(tx - 6, ty - 6, 12, 10);
+        return (
+          this.solidRects.some((r) => Phaser.Geom.Intersects.RectangleToRectangle(rect, r)) ||
+          this.buildingSolids.some((r) => Phaser.Geom.Intersects.RectangleToRectangle(rect, r))
+        );
+      };
+      let nx = Phaser.Math.Clamp(e.sprite.x + e.vx * dt, 24, worldW - 24);
+      if (hitAt(nx, e.sprite.y)) {
+        nx = e.sprite.x;
+        if (e.state === 'charge') e.vx = -e.vx * 0.25;
+        else e.vx *= -0.5;
+      }
+      const pierMaxY =
+        this.zoneDef.id === 'river' && e.species === 'river_crab' && nx >= 19.5 * 16 && nx <= 28.5 * 16
+          ? 20.0 * 16
+          : baseMaxY;
+      let ny = Phaser.Math.Clamp(e.sprite.y + e.vy * dt, 32, pierMaxY);
+      if (hitAt(nx, ny)) {
+        ny = e.sprite.y;
+        if (e.state === 'charge') e.vy = -e.vy * 0.25;
+        else e.vy *= -0.5;
+      }
       const speed = Math.hypot(e.vx, e.vy);
 
       // 10-frame species sprite sheet animation (0..4 patrol/move, 5..7 telegraph, 8..9 charge)
@@ -3587,10 +4419,16 @@ export class WorldScene extends Phaser.Scene {
       if (dist < 18 && this.invulnTimer <= 0 && e.species !== 'jungle_fowl') {
         const dmg = e.species === 'wild_boar' ? 16 : 10;
         this.invulnTimer = 1.0;
+        const hpBefore = GameBus.gsm.state.hp;
         const fainted = GameBus.gsm.damagePlayer(dmg);
+        const actualDmg = Math.max(0, hpBefore - GameBus.gsm.state.hp);
+        const pushScale = 1 - GameBus.gsm.getDerivedGearStats().knockbackResistPct / 100;
+        if (pushScale > 0 && dist > 0.01) {
+          this.moveWithCollisions((dx / dist) * 10 * pushScale, (dy / dist) * 10 * pushScale);
+        }
         GameBus.audio.play('hit');
         this.cameras.main.shake(120, 0.005);
-        this.floatingText(this.player.x, this.player.y - 38, `-${dmg} HP`, '#ff8a8a');
+        this.floatingText(this.player.x, this.player.y - 38, `-${actualDmg} HP`, '#ff8a8a');
         if (fainted) {
           GameBus.toast('You fainted! Resting safely back at the Farmyard.');
           GameBus.gsm.state.hp = Math.round(GameBus.gsm.state.maxHp * 0.7);
@@ -3638,18 +4476,11 @@ export class WorldScene extends Phaser.Scene {
 
     // 1. Check nearby ready crops
     if (this.zoneDef.id === 'farm') {
-      const plot = GameBus.gsm.getPlot(Math.floor(this.player.x / 16), Math.floor(this.player.y / 16));
+      const plot = this.getTargetFarmPlot();
       if (plot?.ready && plot.cropId) {
         promptText = `Harvest ${ITEMS[plot.cropId].name}`;
         pointerTarget = { x: plot.tx * 16 + 8, y: plot.ty * 16 - 4 };
-        action = () => {
-          const res = GameBus.gsm.harvestPlot(plot.tx, plot.ty);
-          if (res.ok) {
-            GameBus.audio.play('harvest');
-            this.spawnBurst(plot.tx * 16 + 8, plot.ty * 16 + 6, 0xffe484, 7, 16);
-            GameBus.toast(res.message);
-          }
-        };
+        action = () => this.performHarvestPlot(plot);
         bestDist = 0;
       }
     }
@@ -3755,6 +4586,32 @@ export class WorldScene extends Phaser.Scene {
       promptText = closestSeat.label;
       pointerTarget = { x: closestSeat.x, y: closestSeat.y - 26 };
       action = () => this.sitOnSeat(closestSeat!);
+    }
+
+    // 7. Plaza Fountain / Riverbank shoreline water refill & Riverbank pier fishing
+    if (!promptText) {
+      const canRefill =
+        this.isNearRefillWater() &&
+        (GameBus.gsm.state.equippedSlot === 'watering_can' ||
+          GameBus.gsm.state.waterLevel < GameBus.gsm.state.maxWaterLevel);
+      if (canRefill) {
+        promptText = 'Refill Watering Can';
+        action = () => {
+          GameBus.gsm.refillWateringCan();
+          GameBus.audio.play('splash');
+          this.triggerActionPose('water', 0.25);
+          this.spawnBurst(this.player.x, this.player.y + 4, 0x99e0ff, 8, 16);
+          GameBus.toast(
+            `Watering can refilled (${GameBus.gsm.state.waterLevel}/${GameBus.gsm.state.maxWaterLevel})`
+          );
+        };
+      } else if (this.canCastFishingRod()) {
+        promptText = 'Cast Fishing Rod';
+        action = () => {
+          GameBus.gsm.setEquippedSlot('fishing_rod');
+          this.startFishing(false);
+        };
+      }
     }
 
     if (pointerTarget) {
