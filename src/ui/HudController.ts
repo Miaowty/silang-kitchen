@@ -72,9 +72,15 @@ export class HudController {
 
     const staPct = Math.round((s.stamina / s.maxStamina) * 100);
     const hpPct = Math.round((s.hp / s.maxHp) * 100);
-    (document.getElementById('hud-stamina-fill') as HTMLElement).style.width = `${staPct}%`;
+    const plaqueEl = document.querySelector('.hud-plaque') as HTMLElement | null;
+    if (plaqueEl) plaqueEl.dataset.phase = s.phase;
+    const staFill = document.getElementById('hud-stamina-fill') as HTMLElement;
+    staFill.style.width = `${staPct}%`;
+    staFill.closest('.meter')?.classList.toggle('is-low', staPct < 25);
     document.getElementById('hud-stamina-val')!.textContent = `${s.stamina}`;
-    (document.getElementById('hud-hp-fill') as HTMLElement).style.width = `${hpPct}%`;
+    const hpFill = document.getElementById('hud-hp-fill') as HTMLElement;
+    hpFill.style.width = `${hpPct}%`;
+    hpFill.closest('.meter')?.classList.toggle('is-low', hpPct < 25);
     document.getElementById('hud-hp-val')!.textContent = `${s.hp}`;
 
     this.objText.textContent = GameBus.gsm.getActiveStoryObjective();

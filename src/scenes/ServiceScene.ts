@@ -41,6 +41,7 @@ interface CustomerEntity {
   bubbleGfx: Phaser.GameObjects.Graphics;
   dishIcon: Phaser.GameObjects.Image;
   tableDish?: Phaser.GameObjects.Image;
+  tableDishShadow?: Phaser.GameObjects.Image;
   patienceBg: Phaser.GameObjects.Rectangle;
   patienceFill: Phaser.GameObjects.Rectangle;
   tagText: Phaser.GameObjects.Text;
@@ -64,10 +65,12 @@ export class ServiceScene extends Phaser.Scene {
   private interactPointer!: Phaser.GameObjects.Image;
   private facing: FacingDir = { x: 0, y: 1 };
   private walkAnimTimer = 0;
+  private stepDustTimer = 0;
   private animTime = 0;
   private steamTimer = 0;
   private emberTimer = 0;
-  private lanternGlows: Phaser.GameObjects.Arc[] = [];
+  private lanternGlows: Array<{ img: Phaser.GameObjects.Image; baseAlpha: number; baseSize: number; phase: number }> = [];
+  private fireSprites: Array<{ img: Phaser.GameObjects.Image; fps: number }> = [];
   private dustMotes: Array<{ obj: Phaser.GameObjects.Rectangle; baseY: number; phase: number; speed: number }> = [];
 
   private seats: SeatSlot[] = [];
@@ -131,6 +134,9 @@ export class ServiceScene extends Phaser.Scene {
     this.closingDone = false;
     this.steamTimer = 0.2;
     this.emberTimer = 0.2;
+    this.stepDustTimer = 0;
+    this.fireSprites = [];
+    this.lanternGlows = [];
     this.menuSnapshot = [...GameBus.gsm.state.activeMenu];
     this.totalWaveCount = GameBus.gsm.state.storyStage >= 3 ? 5 : 4;
     this.spawnTimer = 600;
@@ -148,19 +154,69 @@ export class ServiceScene extends Phaser.Scene {
       new Phaser.Geom.Rectangle(318, 200, 46, 26),
     ];
 
-    // Warm animated hanging lantern & clay-stove hearth glow halos
-    this.lanternGlows = [];
+    // Warm animated additive hanging lamp halos, downward light cones, fairy lights & clay-stove hearth
     this.animTime = 0;
-    const lanternPositions = [
-      { x: 132, y: 48, r: 26, c: 0xffca4b },
-      { x: 170, y: 48, r: 26, c: 0xffca4b },
-      { x: 310, y: 48, r: 26, c: 0xffca4b },
-      { x: 348, y: 48, r: 26, c: 0xffca4b },
-      { x: 264, y: 124, r: 26, c: 0xff7a2f },
+    const hangingLamps = [
+      { x: 132, y: 50 },
+      { x: 170, y: 44 },
+      { x: 310, y: 44 },
+      { x: 348, y: 50 },
     ];
-    for (const lp of lanternPositions) {
-      this.lanternGlows.push(this.add.circle(lp.x, lp.y, lp.r, lp.c, 0.14).setDepth(299));
+    for (let i = 0; i < hangingLamps.length; i++) {
+      const lp = hangingLamps[i];
+      this.add
+        .image(lp.x, lp.y + 38, 'fx_light_cone')
+        .setDisplaySize(54, 84)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0.09)
+        .setDepth(295);
+      const glow = this.add
+        .image(lp.x, lp.y, 'fx_light_glow')
+        .setDisplaySize(62, 62)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0.34)
+        .setDepth(299);
+      this.lanternGlows.push({ img: glow, baseAlpha: 0.34, baseSize: 62, phase: i * 1.35 });
     }
+
+    const fairyBulbs = [
+      { x: 36, y: 24 }, { x: 62, y: 27 }, { x: 86, y: 29 }, { x: 112, y: 30 },
+      { x: 148, y: 28 }, { x: 186, y: 26 }, { x: 294, y: 26 }, { x: 330, y: 28 },
+      { x: 366, y: 30 }, { x: 392, y: 29 }, { x: 418, y: 27 }, { x: 442, y: 24 },
+    ];
+    for (let i = 0; i < fairyBulbs.length; i++) {
+      const fb = fairyBulbs[i];
+      const glow = this.add
+        .image(fb.x, fb.y, 'fx_light_glow')
+        .setDisplaySize(20, 20)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0.24)
+        .setDepth(298);
+      this.lanternGlows.push({ img: glow, baseAlpha: 0.24, baseSize: 20, phase: i * 0.72 + 0.4 });
+    }
+
+    // Clay stove hearth additive glow
+    const hearthGlow = this.add
+      .image(263, 122, 'fx_light_glow')
+      .setDisplaySize(76, 76)
+      .setTint(0xff7d32)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0.42)
+      .setDepth(299);
+    this.lanternGlows.push({ img: hearthGlow, baseAlpha: 0.42, baseSize: 76, phase: 2.1 });
+
+    // Live 4-frame animated clay stove flames
+    const mainFire = this.add
+      .image(263, 130, 'fx_fire_0')
+      .setOrigin(0.5, 1)
+      .setDisplaySize(18, 15)
+      .setDepth(126);
+    const simmerFire = this.add
+      .image(236, 104, 'fx_fire_0')
+      .setOrigin(0.5, 1)
+      .setDisplaySize(12, 8)
+      .setDepth(104);
+    this.fireSprites.push({ img: mainFire, fps: 9.5 }, { img: simmerFire, fps: 8 });
 
     // Warm cozy dust motes near lanterns (2x2 pixel specks)
     for (let i = 0; i < 12; i++) {
@@ -332,15 +388,36 @@ export class ServiceScene extends Phaser.Scene {
   private drawSpeechCloud(gfx: Phaser.GameObjects.Graphics, isVip: boolean): void {
     gfx.clear();
     const border = isVip ? 0xc98a22 : 0x3b2214;
-    gfx.fillStyle(0xf6ebd6, 0.98);
-    gfx.lineStyle(2, border, 1);
-    gfx.fillRoundedRect(-14, -13, 28, 25, 4);
-    gfx.strokeRoundedRect(-14, -13, 28, 25, 4);
-    gfx.fillStyle(0xf6ebd6, 1);
-    gfx.fillTriangle(-4, 11, 4, 11, 0, 16);
-    gfx.lineStyle(1, border, 1);
-    gfx.lineBetween(-4, 12, 0, 16);
-    gfx.lineBetween(4, 12, 0, 16);
+    // 2px warm drop shadow
+    gfx.fillStyle(0x211109, 0.38);
+    gfx.fillRect(-13, -11, 28, 25);
+    gfx.fillRect(-12, -12, 26, 27);
+    // Stepped pixel border
+    gfx.fillStyle(border, 1);
+    gfx.fillRect(-14, -12, 28, 23);
+    gfx.fillRect(-13, -13, 26, 25);
+    // Inner parchment face
+    gfx.fillStyle(0xf6ebd6, 0.99);
+    gfx.fillRect(-12, -11, 24, 21);
+    // Subtle inner shade strip at bottom
+    gfx.fillStyle(0xe8d5b3, 1);
+    gfx.fillRect(-12, 8, 24, 2);
+    // VIP golden corner rivets
+    if (isVip) {
+      gfx.fillStyle(0xffe17d, 1);
+      gfx.fillRect(-11, -10, 2, 2);
+      gfx.fillRect(9, -10, 2, 2);
+      gfx.fillRect(-11, 7, 2, 2);
+      gfx.fillRect(9, 7, 2, 2);
+    }
+    // Stepped pixel tail pointer
+    gfx.fillStyle(border, 1);
+    gfx.fillRect(-4, 12, 8, 2);
+    gfx.fillRect(-2, 14, 4, 2);
+    gfx.fillRect(-1, 16, 2, 1);
+    gfx.fillStyle(0xe8d5b3, 1);
+    gfx.fillRect(-2, 11, 4, 2);
+    gfx.fillRect(-1, 13, 2, 2);
   }
 
   private standPlayerUp(): void {
@@ -380,7 +457,16 @@ export class ServiceScene extends Phaser.Scene {
     if (this.closingDone) return;
 
     for (let i = 0; i < this.lanternGlows.length; i++) {
-      this.lanternGlows[i].setAlpha(0.14 + Math.sin(this.animTime * 4.2 + i * 1.1) * 0.045);
+      const lg = this.lanternGlows[i];
+      const flicker = Math.sin(this.animTime * 4.2 + lg.phase) * 0.22 + Math.sin(this.animTime * 9.7 + lg.phase * 1.7) * 0.08;
+      lg.img.setAlpha(Math.max(0.08, lg.baseAlpha + flicker * lg.baseAlpha));
+      const sz = Math.round(lg.baseSize * (1 + flicker * 0.06));
+      lg.img.setDisplaySize(sz, sz);
+    }
+    for (let i = 0; i < this.fireSprites.length; i++) {
+      const fs = this.fireSprites[i];
+      const frameIdx = Math.floor(this.animTime * fs.fps + i * 2) % 4;
+      fs.img.setTexture(`fx_fire_${frameIdx}`);
     }
     for (const m of this.dustMotes) {
       m.obj.y = m.baseY + Math.sin(this.animTime * m.speed + m.phase) * 5;
@@ -389,19 +475,19 @@ export class ServiceScene extends Phaser.Scene {
 
     this.steamTimer -= dt;
     if (this.steamTimer <= 0) {
-      this.steamTimer = 0.48;
+      this.steamTimer = 0.44;
       const emitters = [
-        { x: 112, y: 98 },
-        { x: 148, y: 98 },
-        { x: 184, y: 98 },
-        { x: 263, y: 99 },
+        { x: 122, y: 95 },
+        { x: 152, y: 95 },
+        { x: 182, y: 95 },
+        { x: 263, y: 84 },
       ];
       const pick = emitters[Math.floor(Math.random() * emitters.length)];
       this.spawnSteamWisp(pick.x, pick.y);
     }
     this.emberTimer -= dt;
     if (this.emberTimer <= 0) {
-      this.emberTimer = 0.34;
+      this.emberTimer = 0.32;
       this.spawnEmber(263, 122);
     }
 
@@ -457,8 +543,24 @@ export class ServiceScene extends Phaser.Scene {
         my /= Math.max(1, len);
         this.facing = Math.abs(mx) >= Math.abs(my) ? { x: Math.sign(mx), y: 0 } : { x: 0, y: Math.sign(my) };
         this.walkAnimTimer += dt;
+        this.stepDustTimer -= dt;
+        if (this.stepDustTimer <= 0) {
+          this.stepDustTimer = 0.24;
+          const puff = this.add
+            .rectangle(this.player.x + Phaser.Math.Between(-3, 3), this.player.y + 1, 2, 2, 0xd9b382, 0.45)
+            .setDepth(this.player.y - 2);
+          this.tweens.add({
+            targets: puff,
+            x: puff.x + Phaser.Math.Between(-4, 4),
+            y: puff.y - Phaser.Math.Between(3, 6),
+            alpha: 0,
+            duration: 360,
+            onComplete: () => puff.destroy(),
+          });
+        }
       } else {
         this.walkAnimTimer = 0;
+        this.stepDustTimer = 0.08;
       }
 
       this.movePlayerWithCollisions(mx * 116 * dt, my * 116 * dt);
@@ -549,13 +651,17 @@ export class ServiceScene extends Phaser.Scene {
         c.eatTimer -= dt;
         c.sparkleTimer -= dt;
         if (c.sparkleTimer <= 0) {
-          c.sparkleTimer = 0.65;
-          const sp = this.add
-            .image(c.seat.dishX + Phaser.Math.Between(-5, 5), c.seat.dishY - 8, 'fx_sparkle')
-            .setDisplaySize(6, 6)
-            .setTint(0xffe58c)
-            .setDepth(c.seat.dishY + 20);
-          this.tweens.add({ targets: sp, y: sp.y - 10, alpha: 0, duration: 540, onComplete: () => sp.destroy() });
+          c.sparkleTimer = 0.55;
+          if (Math.random() < 0.45) {
+            this.spawnSteamWisp(c.seat.dishX, c.seat.dishY - 8);
+          } else {
+            const sp = this.add
+              .image(c.seat.dishX + Phaser.Math.Between(-5, 5), c.seat.dishY - 8, 'fx_sparkle')
+              .setDisplaySize(6, 6)
+              .setTint(0xffe58c)
+              .setDepth(c.seat.dishY + 20);
+            this.tweens.add({ targets: sp, y: sp.y - 10, alpha: 0, duration: 540, onComplete: () => sp.destroy() });
+          }
         }
 
         applyCharacterSeatedPose({
@@ -569,6 +675,8 @@ export class ServiceScene extends Phaser.Scene {
         });
 
         if (c.eatTimer <= 0) {
+          c.tableDishShadow?.destroy();
+          c.tableDishShadow = undefined;
           c.tableDish?.destroy();
           c.tableDish = undefined;
           this.beginCustomerLeave(c);
@@ -582,6 +690,7 @@ export class ServiceScene extends Phaser.Scene {
           if (c.waypoints.length > 0) {
             c.waypoints.shift();
           } else {
+            c.tableDishShadow?.destroy();
             c.tableDish?.destroy();
             c.sprite.destroy();
             c.shadow.destroy();
@@ -895,8 +1004,14 @@ export class ServiceScene extends Phaser.Scene {
     const record = GameBus.gsm.recordDishServed(recipeId, stars, customer.name);
     this.servedRecords.push(record);
 
-    // Place the freshly cooked dish directly on the painted wooden tabletop!
+    // Place the freshly cooked dish directly on the painted wooden tabletop with contact shadow!
+    customer.tableDishShadow?.destroy();
     customer.tableDish?.destroy();
+    customer.tableDishShadow = this.add
+      .image(customer.seat.dishX, customer.seat.dishY + 6, 'fx_shadow')
+      .setDisplaySize(18, 6)
+      .setAlpha(0.48)
+      .setDepth(customer.seat.dishY + 23);
     customer.tableDish = this.add
       .image(customer.seat.dishX, customer.seat.dishY, `dish_${recipeId}`)
       .setDisplaySize(18, 18)
@@ -911,6 +1026,21 @@ export class ServiceScene extends Phaser.Scene {
     customer.patienceBg.setVisible(false);
     customer.patienceFill.setVisible(false);
     customer.tagText.setVisible(false);
+
+    if (stars >= 2) {
+      const heart = this.add
+        .image(customer.sprite.x + Phaser.Math.Between(-4, 4), customer.sprite.y - 34, 'fx_heart')
+        .setDisplaySize(9, 8)
+        .setDepth(910);
+      this.tweens.add({
+        targets: heart,
+        y: heart.y - 20,
+        alpha: 0,
+        duration: 1050,
+        ease: 'Sine.easeOut',
+        onComplete: () => heart.destroy(),
+      });
+    }
 
     GameBus.audio.play('coin');
     this.spawnBurst(customer.seat.dishX, customer.seat.dishY - 4, stars === 3 ? 0xffe066 : 0xf4c47a, stars === 3 ? 12 : 6);

@@ -489,8 +489,21 @@ describe('Silang Kitchen — GameStateManager & World Integrity', () => {
       expect(z.mapKey, `${zoneId} should reference its painted foundation map`).toBeDefined();
     }
 
-    // Town Plaza walk-under Fiesta Arch overhang cutout
-    expect(ZONES.plaza.foregroundOverlays?.some((ov) => ov.key === 'plaza_arch_fg')).toBe(true);
+    // Walk-under foreground overhang cutouts across Farm, Plaza, Forest, and Riverbank
+    const fgChecks: Array<[keyof typeof ZONES, string]> = [
+      ['farm', 'farm_canopy_fg'],
+      ['plaza', 'plaza_arch_fg'],
+      ['forest', 'forest_canopy_fg'],
+      ['river', 'river_canopy_fg'],
+    ];
+    for (const [zoneId, key] of fgChecks) {
+      expect(
+        ZONES[zoneId].foregroundOverlays?.some((ov) => ov.key === key),
+        `${zoneId} should define foreground overlay ${key}`
+      ).toBe(true);
+      const abs = path.resolve(process.cwd(), 'public/assets/maps', `${key}.png`);
+      expect(fs.existsSync(abs), `${abs} should exist`).toBe(true);
+    }
     // Barrio Residences 4 houses & 2 un-squashed benches
     expect(ZONES.barrio.props.filter((p) => p.spriteKey.startsWith('house_')).length).toBe(4);
     expect(ZONES.barrio.props.filter((p) => p.spriteKey === 'decor_bench').length).toBe(2);

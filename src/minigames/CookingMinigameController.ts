@@ -96,6 +96,11 @@ export class CookingMinigameController {
   private shakeTimer = 0;
   private shakeMag = 0;
   private animTime = 0;
+  private combo = 0;
+  private hitStopTimer = 0;
+  private ambientTimer = 0;
+  private frameFrozen = false;
+  private emitAmbient = false;
 
   constructor() {
     this.dialog = document.getElementById('dialog-minigame') as HTMLDialogElement;
@@ -146,6 +151,11 @@ export class CookingMinigameController {
     this.shakeTimer = 0;
     this.shakeMag = 0;
     this.animTime = 0;
+    this.combo = 0;
+    this.hitStopTimer = 0;
+    this.ambientTimer = 0;
+    this.frameFrozen = false;
+    this.emitAmbient = false;
 
     const recipe = RECIPES[recipeId];
     const stoveTier = GameBus.gsm.state.upgrades.stove;
@@ -166,6 +176,7 @@ export class CookingMinigameController {
     this.canvas.height = LOGICAL_H;
     this.ctx.imageSmoothingEnabled = false;
 
+    GameBus.setPrompt(null);
     GameBus.setModalOpen(true);
     if (!this.dialog.open) {
       this.dialog.showModal();
@@ -251,7 +262,21 @@ export class CookingMinigameController {
   }
 
   private beginFrame(dt: number): void {
-    this.animTime += dt;
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      this.frameFrozen = true;
+    } else {
+      this.frameFrozen = false;
+      this.animTime += dt;
+      this.ambientTimer -= dt;
+      if (this.ambientTimer <= 0) {
+        this.ambientTimer = 0.42;
+        this.emitAmbient = true;
+      } else {
+        this.emitAmbient = false;
+      }
+    }
+
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
     this.ctx.imageSmoothingEnabled = false;
@@ -263,26 +288,35 @@ export class CookingMinigameController {
       this.ctx.translate(ox, oy);
     }
 
+    // Warm overhead radial spotlight illuminating the cooking station
+    const spot = this.ctx.createRadialGradient(320, 175, 24, 320, 175, 310);
+    spot.addColorStop(0, 'rgba(255, 240, 190, 0.16)');
+    spot.addColorStop(0.65, 'rgba(255, 214, 128, 0.04)');
+    spot.addColorStop(1, 'rgba(32, 16, 6, 0.24)');
+    this.ctx.fillStyle = spot;
+    this.ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
     // Subtle Chef RPG warm vignette floor band grounding the station
     const floorGrad = this.ctx.createLinearGradient(0, 265, 0, LOGICAL_H);
     floorGrad.addColorStop(0, 'rgba(60, 32, 12, 0)');
-    floorGrad.addColorStop(1, 'rgba(43, 24, 16, 0.34)');
+    floorGrad.addColorStop(1, 'rgba(43, 24, 16, 0.36)');
     this.ctx.fillStyle = floorGrad;
     this.ctx.fillRect(0, 265, LOGICAL_W, LOGICAL_H - 265);
   }
 
   private endFrameFx(dt: number): void {
+    const stepDt = this.frameFrozen ? 0 : dt;
     const ctx = this.ctx;
     for (let i = this.dots.length - 1; i >= 0; i--) {
       const p = this.dots[i];
-      p.life -= dt;
+      p.life -= stepDt;
       if (p.life <= 0) {
         this.dots.splice(i, 1);
         continue;
       }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 45 * dt;
+      p.x += p.vx * stepDt;
+      p.y += p.vy * stepDt;
+      p.vy += 45 * stepDt;
       ctx.save();
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       ctx.fillStyle = p.color;
@@ -292,13 +326,13 @@ export class CookingMinigameController {
 
     for (let i = this.fxList.length - 1; i >= 0; i--) {
       const fx = this.fxList[i];
-      fx.life -= dt;
+      fx.life -= stepDt;
       if (fx.life <= 0) {
         this.fxList.splice(i, 1);
         continue;
       }
-      fx.x += fx.vx * dt;
-      fx.y += fx.vy * dt;
+      fx.x += fx.vx * stepDt;
+      fx.y += fx.vy * stepDt;
       const ratio = fx.life / fx.maxLife;
       const im = getMgSprite(fx.key);
       if (im) {
@@ -373,6 +407,44 @@ export class CookingMinigameController {
     const h = Math.round(m.h * scale);
     const x = Math.round(cx - w / 2);
     const y = Math.round(bottomY - h);
+    this.drawSoftShadow(cx, bottomY - 4, w * 0.44, 14, 0.28);
+    if (this.emitAmbient) {
+      this.emitAmbient = false;
+      if (key === 'station_kaskasan') {
+        for (let i = 0; i < 3; i++) {
+          this.dots.push({
+            x: cx + (Math.random() - 0.5) * w * 0.6,
+            y: y + h * (0.2 + Math.random() * 0.35),
+            vx: (Math.random() - 0.5) * 18,
+            vy: -14 - Math.random() * 18,
+            size: Math.random() < 0.5 ? 2 : 3,
+            color: i % 2 === 0 ? '#e2f7ff' : '#ffffff',
+            life: 0.75 + Math.random() * 0.4,
+            maxLife: 1.15,
+          });
+        }
+      } else if (key === 'station_palayok' || key === 'station_kaldero' || key === 'station_kawali') {
+        this.spawnFx(
+          'fx_steam',
+          cx + (Math.random() - 0.5) * w * 0.32,
+          y + h * 0.24,
+          0.95,
+          (Math.random() - 0.5) * 12,
+          -26,
+          0.44
+        );
+        this.dots.push({
+          x: cx + (Math.random() - 0.5) * w * 0.28,
+          y: y + h * 0.32,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -22 - Math.random() * 20,
+          size: 2,
+          color: key === 'station_kawali' ? '#ffdd7a' : '#fff6de',
+          life: 0.5 + Math.random() * 0.25,
+          maxLife: 0.75,
+        });
+      }
+    }
     const im = getMgSprite(key);
     if (im) {
       this.ctx.drawImage(im, x, y, w, h);
@@ -394,6 +466,21 @@ export class CookingMinigameController {
     const idx = Math.floor(this.animTime * 9) % 3;
     const key: MinigameSpriteKey = idx === 0 ? 'flame_1' : idx === 1 ? 'flame_2' : 'flame_3';
     const pulse = 0.92 + Math.sin(this.animTime * 15) * 0.08;
+    const comboBoost = Math.min(0.45, this.combo * 0.09);
+    const glowR = Math.max(w, h) * (0.95 + intensity * 0.35 + comboBoost) * pulse;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const bloom = ctx.createRadialGradient(cx, bottomY - h * 0.38, 4, cx, bottomY - h * 0.38, glowR);
+    bloom.addColorStop(0, `rgba(255, 198, 92, ${Math.min(0.48, 0.26 + intensity * 0.14 + comboBoost * 0.2)})`);
+    bloom.addColorStop(0.55, `rgba(255, 118, 36, ${Math.min(0.28, 0.12 + intensity * 0.08)})`);
+    bloom.addColorStop(1, 'rgba(255, 80, 16, 0)');
+    ctx.fillStyle = bloom;
+    ctx.beginPath();
+    ctx.arc(cx, bottomY - h * 0.38, glowR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
     this.drawSprite(key, cx, bottomY, w * (0.85 + intensity * 0.25), h * pulse * (0.75 + intensity * 0.35), {
       anchorX: 0.5,
       anchorY: 1,
@@ -404,6 +491,7 @@ export class CookingMinigameController {
   private drawProgressBar(x: number, y: number, w: number, h: number, pct: number): void {
     const ctx = this.ctx;
     const p = Math.max(0, Math.min(1, pct));
+    const fillW = Math.round(w * p);
     ctx.save();
     ctx.fillStyle = '#2b1810';
     ctx.fillRect(Math.round(x - 2), Math.round(y - 2), Math.round(w + 4), Math.round(h + 4));
@@ -415,9 +503,24 @@ export class CookingMinigameController {
       grad.addColorStop(0.55, '#f2bd48');
       grad.addColorStop(1, '#fff0a3');
       ctx.fillStyle = grad;
-      ctx.fillRect(Math.round(x), Math.round(y), Math.round(w * p), Math.round(h));
+      ctx.fillRect(Math.round(x), Math.round(y), fillW, Math.round(h));
+      // Animated golden sheen sweep when on a cooking combo streak
+      if (this.combo >= 2 && fillW > 10) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(Math.round(x), Math.round(y), fillW, Math.round(h));
+        ctx.clip();
+        const sweep = ((this.animTime * 120) % (fillW + 44)) - 22;
+        const sheen = ctx.createLinearGradient(x + sweep - 18, y, x + sweep + 18, y);
+        sheen.addColorStop(0, 'rgba(255, 252, 224, 0)');
+        sheen.addColorStop(0.5, 'rgba(255, 252, 224, 0.52)');
+        sheen.addColorStop(1, 'rgba(255, 252, 224, 0)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(Math.round(x), Math.round(y), fillW, Math.round(h));
+        ctx.restore();
+      }
     }
-    ctx.strokeStyle = '#f5d17a';
+    ctx.strokeStyle = this.combo >= 2 ? '#fff0a8' : '#f5d17a';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(Math.round(x - 1), Math.round(y - 1), Math.round(w + 2), Math.round(h + 2));
     ctx.restore();
@@ -441,6 +544,19 @@ export class CookingMinigameController {
     const cx = Math.max(72, Math.min(568, x));
     const cy = Math.max(76, Math.min(304, y));
     this.stamps.push({ kind, x: cx, y: cy, life: 0.72, maxLife: 0.72 });
+
+    if (kind === 'perfect' || kind === 'great') {
+      this.combo += 1;
+      if (kind === 'perfect') {
+        this.hitStopTimer = 0.042;
+      }
+      if (this.combo >= 2) {
+        this.spawnFx('fx_sizzle_sparks', cx + 12, cy - 8, 0.42, 18, -32, 0.56);
+        this.spawnFx('fx_sizzle_sparks', cx - 12, cy - 6, 0.38, -18, -28, 0.48);
+      }
+    } else if (kind === 'miss') {
+      this.combo = 0;
+    }
   }
 
   private spawnDots(x: number, y: number, color: string, count: number): void {

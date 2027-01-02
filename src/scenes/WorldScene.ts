@@ -183,6 +183,18 @@ export class WorldScene extends Phaser.Scene {
   private placedBuildingObjs: Phaser.GameObjects.GameObject[] = [];
   private glowHalos: GlowHaloEntry[] = [];
   private waterRipples: WaterRippleEntry[] = [];
+  private cloudShadows: Array<{ img: Phaser.GameObjects.Image; speedX: number; speedY: number }> = [];
+  private overheadBirds: Array<{
+    img: Phaser.GameObjects.Image;
+    shadow: Phaser.GameObjects.Image;
+    vx: number;
+    vy: number;
+    flapSpeed: number;
+    phase: number;
+  }> = [];
+  private birdSpawnTimer = 3.5;
+  private lilyPads: Array<{ img: Phaser.GameObjects.Image; baseY: number; phase: number }> = [];
+  private steamEmitters: Array<{ x: number; y: number; depth: number; timer: number; interval: number }> = [];
   private portalLabels: PortalLabelEntry[] = [];
   private ambientCritters: AmbientCritter[] = [];
   private ambientMotes: AmbientMote[] = [];
@@ -261,6 +273,11 @@ export class WorldScene extends Phaser.Scene {
     this.placedBuildingObjs = [];
     this.glowHalos = [];
     this.waterRipples = [];
+    this.cloudShadows = [];
+    this.overheadBirds = [];
+    this.birdSpawnTimer = 3.2;
+    this.lilyPads = [];
+    this.steamEmitters = [];
     this.portalLabels = [];
     this.ambientCritters = [];
     this.ambientMotes = [];
@@ -420,7 +437,12 @@ export class WorldScene extends Phaser.Scene {
         });
       }
       if (p.solid) {
-        const halfW = p.spriteKey === 'decor_fountain' ? Math.round(p.w * 0.42) : 10;
+        const halfW =
+          p.spriteKey === 'decor_fountain'
+            ? Math.round(p.w * 0.42)
+            : p.spriteKey === 'flora_bamboo_lantern'
+              ? 11
+              : 10;
         const hitH = p.spriteKey === 'decor_fountain' ? 22 : 14;
         this.solidRects.push(new Phaser.Geom.Rectangle(x - halfW, y - hitH, halfW * 2, hitH));
       }
@@ -671,23 +693,84 @@ export class WorldScene extends Phaser.Scene {
         this.addWarmGlow(248, 336, 58, 390, 0xffd275, 0.28);
         this.addWarmGlow(519, 336, 58, 390, 0xffd275, 0.28);
 
-        // 3. Grand 3-Tier Stone Fountain animated ripples & water jet sparkle
+        // 3. Grand 3-Tier Stone Fountain animated ripples & water jet crest glint
         this.addWaterRipple(384, 224, 22, 9, 240, 0.0, 1.5);
         this.addWaterRipple(358, 268, 24, 10, 280, 1.2, 1.3);
         this.addWaterRipple(410, 268, 24, 10, 280, 2.6, 1.3);
         this.addWaterRipple(384, 282, 34, 13, 290, 4.0, 1.1);
+        const crest = this.add.image(384, 204, 'fx_sparkle').setDisplaySize(6, 6).setTint(0xf2fdff).setDepth(245);
+        this.ambientMotes.push({
+          obj: crest,
+          baseX: 384,
+          baseY: 204,
+          vx: 0,
+          vy: 0,
+          phase: 0.7,
+          kind: 'glint',
+        });
+
+        // 4. Gentle rising steam from Panday's wooden water quenching barrel
+        this.steamEmitters.push({ x: 618, y: 146, depth: 170, timer: 0.6, interval: 1.5 });
       } else if (this.zoneDef.mapKey === 'map_farm') {
-        // Cozy Karinderya serving-window lanterns + gentle kitchen smoke wisps + banga jar water glint
+        // Cozy Karinderya serving-window lanterns, fragrant cooking steam, chimney wisps & banga glint
         this.addWarmGlow(166, 152, 48, 190, 0xffcf6e, 0.26);
         this.addWarmGlow(218, 152, 48, 190, 0xffcf6e, 0.26);
         this.chimneyEmitters.push({ x: 298, y: 54, depth: 260, timer: 0.7 });
+        this.steamEmitters.push({ x: 192, y: 158, depth: 195, timer: 0.4, interval: 1.2 });
         this.addWaterRipple(306, 180, 8, 3, 190, 0.4, 1.1);
+      } else if (this.zoneDef.mapKey === 'map_barrio') {
+        // Warm BlendModes.ADD window glows across all 4 Barrio Residences houses + 2 kitchen chimneys
+        const phase = GameBus.gsm.state.phase;
+        const winAlpha = phase === 'evening' ? 0.62 : phase === 'afternoon' ? 0.26 : 0.12;
+        const winSpots = [
+          { x: 214, y: 134, d: 185 },
+          { x: 538, y: 128, d: 185 },
+          { x: 584, y: 128, d: 185 },
+          { x: 186, y: 386, d: 440 },
+          { x: 542, y: 386, d: 440 },
+          { x: 586, y: 386, d: 440 },
+        ];
+        for (const ws of winSpots) {
+          const wg = this.add
+            .image(ws.x, ws.y, 'fx_window_glow')
+            .setDisplaySize(28, 20)
+            .setTint(0xffcf72)
+            .setBlendMode(Phaser.BlendModes.ADD)
+            .setAlpha(winAlpha)
+            .setDepth(ws.d);
+          this.glowHalos.push({
+            img: wg,
+            baseAlpha: winAlpha,
+            baseSize: 24,
+            phase: ws.x * 0.03 + ws.y * 0.02,
+          });
+        }
+        this.chimneyEmitters.push(
+          { x: 252, y: 74, depth: 650, timer: 0.5 },
+          { x: 600, y: 326, depth: 650, timer: 1.1 }
+        );
       } else if (this.zoneDef.mapKey === 'map_river') {
         // Pulsing concentric water ripples around the 4 submerged wooden pier pilings
         this.addWaterRipple(334, 412, 18, 8, 2.2, 0.0, 1.2);
         this.addWaterRipple(434, 412, 18, 8, 2.2, 1.6, 1.2);
         this.addWaterRipple(330, 474, 22, 9, 2.2, 0.8, 1.0);
         this.addWaterRipple(436, 474, 22, 9, 2.2, 2.4, 1.0);
+        // 4 gently bobbing exact 2.00x floating lotus lily pads flanking the central pier
+        const pads = [
+          { x: 274, y: 394, p: 0.2 },
+          { x: 296, y: 424, p: 1.7 },
+          { x: 484, y: 398, p: 3.1 },
+          { x: 504, y: 434, p: 4.5 },
+        ];
+        for (const pad of pads) {
+          const img = this.add
+            .image(pad.x, pad.y, 'fx_lily_pad')
+            .setDisplaySize(12, 8)
+            .setDepth(2.6);
+          this.lilyPads.push({ img, baseY: pad.y, phase: pad.p });
+        }
+        this.addWaterRipple(284, 408, 20, 8, 2.1, 0.9, 0.9);
+        this.addWaterRipple(492, 412, 20, 8, 2.1, 2.8, 0.9);
       }
       return;
     }
@@ -944,14 +1027,14 @@ export class WorldScene extends Phaser.Scene {
               patrolBounds = { minX: 28.8 * 16, maxX: 31.2 * 16, minY: 17.5 * 16, maxY: 22.8 * 16 };
               benchSeatIndex = 2;
               benchRouteTo = [
-                { x: 33.8 * 16, y: 22.8 * 16 },
-                { x: 33.8 * 16, y: 27.4 * 16 },
+                { x: 31.2 * 16, y: 22.8 * 16 },
+                { x: 33.5 * 16, y: 26.8 * 16 },
                 { x: 29.4 * 16, y: 27.4 * 16 },
               ];
               benchRouteFrom = [
                 { x: 29.4 * 16, y: 27.4 * 16 },
-                { x: 33.8 * 16, y: 27.4 * 16 },
-                { x: 33.8 * 16, y: 22.8 * 16 },
+                { x: 33.5 * 16, y: 26.8 * 16 },
+                { x: 31.2 * 16, y: 22.8 * 16 },
               ];
               initTimer = 2.0;
             }
@@ -1564,6 +1647,23 @@ export class WorldScene extends Phaser.Scene {
         });
       }
     }
+
+    // 3. Slow drifting soft cumulus cloud shadows on sunny outdoor zones
+    if (this.zoneDef.id !== 'forest' && GameBus.gsm.state.weather !== 'rainy') {
+      const specs = [
+        { x: 110, y: 120, w: 230, h: 132, sx: 8.5, sy: -2.2 },
+        { x: 420, y: 290, w: 268, h: 152, sx: 10.2, sy: -2.8 },
+        { x: 680, y: 410, w: 224, h: 128, sx: 7.4, sy: -2.0 },
+      ];
+      for (const s of specs) {
+        const img = this.add
+          .image(s.x, s.y, 'fx_cloud_shadow')
+          .setDisplaySize(s.w, s.h)
+          .setAlpha(0.052)
+          .setDepth(8400);
+        this.cloudShadows.push({ img, speedX: s.sx, speedY: s.sy });
+      }
+    }
   }
 
   private spawnBurst(x: number, y: number, color: number, count: number, spread = 18): void {
@@ -1939,13 +2039,79 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
+    // Drifting outdoor soft cloud shadows wrapping seamlessly across sunny zones
+    for (const cs of this.cloudShadows) {
+      cs.img.x += cs.speedX * dt;
+      cs.img.y += cs.speedY * dt;
+      if (cs.img.x > 768 + 160) cs.img.x = -160;
+      if (cs.img.y < -100) cs.img.y = 512 + 100;
+    }
+
+    // Gently bobbing floating Riverbank lotus lily pads
+    for (const lp of this.lilyPads) {
+      lp.img.y = Math.round(lp.baseY + Math.sin(this.animTime * 2.1 + lp.phase) * 1.1);
+    }
+
+    // Soaring overhead Maya sparrows (Farm/Plaza/Barrio) & coastal terns (Riverbank)
+    if (
+      this.zoneDef.id !== 'forest' &&
+      GameBus.gsm.state.weather !== 'rainy'
+    ) {
+      this.birdSpawnTimer -= dt;
+      if (this.birdSpawnTimer <= 0 && this.overheadBirds.length < 3) {
+        this.birdSpawnTimer = 7.0 + Math.random() * 5.0;
+        const count = Math.random() < 0.45 ? 2 : 1;
+        const startLeft = Math.random() < 0.5;
+        const tint = this.zoneDef.id === 'river' ? 0xfafdff : 0x7c4e32;
+        const baseY = Phaser.Math.Between(90, 390);
+        for (let b = 0; b < count; b++) {
+          const bx = startLeft ? -24 - b * 22 : 768 + 24 + b * 22;
+          const by = baseY + b * 14;
+          const vx = startLeft ? 54 + Math.random() * 16 : -(54 + Math.random() * 16);
+          const vy = -10 + Math.random() * 20;
+          const img = this.add
+            .image(bx, by, 'fx_bird_0')
+            .setDisplaySize(10, 6)
+            .setTint(tint)
+            .setFlipX(!startLeft)
+            .setDepth(9350);
+          const shadow = this.add
+            .image(bx + 24, by + 32, 'fx_shadow')
+            .setDisplaySize(10, 4)
+            .setAlpha(0.25)
+            .setDepth(2);
+          this.overheadBirds.push({
+            img,
+            shadow,
+            vx,
+            vy,
+            flapSpeed: 6.5 + Math.random() * 2.5,
+            phase: Math.random() * Math.PI * 2,
+          });
+        }
+      }
+    }
+    for (let i = this.overheadBirds.length - 1; i >= 0; i--) {
+      const bird = this.overheadBirds[i];
+      bird.img.x += bird.vx * dt;
+      bird.img.y += bird.vy * dt;
+      bird.shadow.setPosition(bird.img.x + 24, bird.img.y + 32);
+      const frame = Math.floor(this.animTime * bird.flapSpeed + bird.phase) % 2;
+      bird.img.setTexture(frame === 0 ? 'fx_bird_0' : 'fx_bird_1');
+      if (bird.img.x < -80 || bird.img.x > 848 || bird.img.y < -80 || bird.img.y > 592) {
+        bird.img.destroy();
+        bird.shadow.destroy();
+        this.overheadBirds.splice(i, 1);
+      }
+    }
+
     // Animated world overlays (Blacksmith 4-frame forge flames)
     for (const aw of this.animatedWorldSprites) {
       const f = Math.floor(this.animTime * aw.fps) % aw.frames;
       aw.img.setTexture(`${aw.prefix}${f}`);
     }
 
-    // Cozy drifting pixel chimney smoke puffs (Eatery & Blacksmith)
+    // Cozy drifting pixel chimney smoke puffs (Eatery, Blacksmith & Barrio Residences)
     for (const em of this.chimneyEmitters) {
       em.timer -= dt;
       if (em.timer <= 0) {
@@ -1965,6 +2131,30 @@ export class WorldScene extends Phaser.Scene {
           duration: 1850,
           ease: 'Sine.Out',
           onComplete: () => puff.destroy(),
+        });
+      }
+    }
+
+    // Fragrant kitchen window & blacksmith quenching-barrel steam wisps
+    for (const sm of this.steamEmitters) {
+      sm.timer -= dt;
+      if (sm.timer <= 0) {
+        sm.timer = sm.interval + Math.random() * 0.35;
+        const wisp = this.add
+          .image(sm.x + Phaser.Math.Between(-3, 3), sm.y, 'fx_steam')
+          .setDisplaySize(7, 7)
+          .setAlpha(0.56)
+          .setDepth(sm.depth);
+        this.tweens.add({
+          targets: wisp,
+          x: wisp.x + Phaser.Math.Between(-3, 4),
+          y: wisp.y - Phaser.Math.Between(14, 22),
+          displayWidth: 11,
+          displayHeight: 11,
+          alpha: 0,
+          duration: 1350,
+          ease: 'Sine.Out',
+          onComplete: () => wisp.destroy(),
         });
       }
     }
@@ -2364,6 +2554,38 @@ export class WorldScene extends Phaser.Scene {
       alpha: 0,
       duration: 260,
       onComplete: () => puff.destroy(),
+    });
+    if (
+      (this.zoneDef.id === 'farm' || this.zoneDef.id === 'barrio' || this.zoneDef.id === 'forest') &&
+      Math.random() < 0.35
+    ) {
+      const fleckColor = Math.random() < 0.68 ? 0x78b836 : 0xffe066;
+      const fleck = this.add
+        .rectangle(Math.round(x), Math.round(y - 1), 2, 2, fleckColor, 0.85)
+        .setDepth(y - 1);
+      this.tweens.add({
+        targets: fleck,
+        x: Math.round(x + Phaser.Math.Between(-5, 5)),
+        y: Math.round(y - 6),
+        alpha: 0,
+        duration: 280,
+        onComplete: () => fleck.destroy(),
+      });
+    }
+  }
+
+  private spawnHeart(x: number, y: number): void {
+    const heart = this.add
+      .image(Math.round(x), Math.round(y), 'fx_heart')
+      .setDisplaySize(9, 8)
+      .setDepth(y + 90);
+    this.tweens.add({
+      targets: heart,
+      y: Math.round(y - 16),
+      alpha: 0,
+      duration: 820,
+      ease: 'Sine.Out',
+      onComplete: () => heart.destroy(),
     });
   }
 
@@ -3439,7 +3661,10 @@ export class WorldScene extends Phaser.Scene {
         bestDist = d;
         promptText = `${a.data.name} (${a.data.species})`;
         pointerTarget = { x: a.data.x, y: a.data.y - a.baseSize - 4 };
-        action = () => GameBus.onOpenModal?.('animal', a.data.id);
+        action = () => {
+          this.spawnHeart(a.data.x, a.data.y - a.baseSize);
+          GameBus.onOpenModal?.('animal', a.data.id);
+        };
       }
     }
 

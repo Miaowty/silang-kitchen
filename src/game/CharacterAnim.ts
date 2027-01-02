@@ -51,7 +51,6 @@ export function applyCharacterWalkPose(opts: WalkPoseOptions): void {
     phase = 0,
     baseSize = 44,
     dashing = false,
-    dashDirX = 0,
     actionPunchTimer = 0,
     talking = false,
   } = opts;
@@ -67,44 +66,40 @@ export function applyCharacterWalkPose(opts: WalkPoseOptions): void {
 
   let sx = 1;
   let sy = 1;
-  let rot = 0;
   let originY = 0.85;
 
   if (dashing) {
-    sx = 1.16;
+    sx = 1.15;
     sy = 0.88;
-    rot = dashDirX * 0.14;
   } else if (actionPunchTimer > 0) {
     const p = actionPunchTimer / 0.16;
-    sx = 1 + 0.18 * p;
-    sy = 1 - 0.14 * p;
-    rot = facing.x * 0.15 * p;
+    sx = 1 + 0.16 * p;
+    sy = 1 - 0.12 * p;
+    originY = 0.85 + 0.04 * p;
   } else if (moving) {
     const hop = Math.abs(Math.sin(walkTimer * 12));
     originY = 0.85 + hop * 0.09;
     sx = 1 + Math.sin(walkTimer * 24) * 0.04;
     sy = 1 - Math.sin(walkTimer * 24) * 0.04;
-    rot = Math.sin(walkTimer * 12) * 0.055;
   } else if (talking) {
-    // Expressive chat bob & tilt cadence while talking
+    // Expressive chat bob & squash-stretch cadence while talking (zero pixel rotation!)
     const chat = Math.sin(animTime * 9.5 + phase);
-    originY = 0.85 + Math.max(0, chat) * 0.04;
+    originY = 0.85 + Math.max(0, chat) * 0.045;
     sx = 1 + chat * 0.035;
     sy = 1 - chat * 0.035;
-    rot = Math.sin(animTime * 5.2 + phase) * 0.045;
   } else {
     const breath = Math.sin(animTime * 3.4 + phase);
-    sx = 1 + breath * 0.028;
-    sy = 1 - breath * 0.028;
+    sx = 1 + breath * 0.025;
+    sy = 1 - breath * 0.025;
   }
 
   sprite.setOrigin(0.5, originY);
-  sprite.setDisplaySize(baseSize * sx, baseSize * sy);
-  sprite.setRotation(rot);
+  sprite.setDisplaySize(Math.round(baseSize * sx), Math.round(baseSize * sy));
+  sprite.setRotation(0);
 
   if (shadow) {
     shadow.setAlpha(1);
-    shadow.setDisplaySize(24 * (1.06 - (originY - 0.85) * 1.6), 8);
+    shadow.setDisplaySize(Math.round(24 * (1.06 - (originY - 0.85) * 1.6)), 8);
   }
 }
 
@@ -157,7 +152,7 @@ export function applyCharacterSeatedPose(opts: SeatedPoseOptions): void {
 
   sprite.setTexture(sheetKey, frame).setFlipX(flipX);
   sprite.setOrigin(0.5, 0.85 + joyBob);
-  sprite.setDisplaySize(baseSize * sx, baseSize * sy);
+  sprite.setDisplaySize(Math.round(baseSize * sx), Math.round(baseSize * sy));
   sprite.setRotation(0);
 
   if (shadow) {

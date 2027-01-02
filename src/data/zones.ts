@@ -19,6 +19,9 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     defaultSpawn: { tx: 16, ty: 16 },
     baseTile: 'grass',
     mapKey: 'map_farm',
+    foregroundOverlays: [
+      { key: 'farm_canopy_fg', x: 0, y: 0, w: 768, h: 64, depth: 900 },
+    ],
     paths: [],
     solids: [
       // Outer bamboo fence & dense tropical perimeter borders (North x:24..27, East y:18..22, South x:23..26 open)
@@ -453,6 +456,9 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     defaultSpawn: { tx: 24, ty: 28 },
     baseTile: 'grass_flower',
     mapKey: 'map_forest',
+    foregroundOverlays: [
+      { key: 'forest_canopy_fg', x: 0, y: 0, w: 768, h: 72, depth: 900 },
+    ],
     paths: [],
     solids: [
       // Dense multi-layered painted canopy perimeter leaving South winding dirt trail (x:20..27) open
@@ -531,6 +537,9 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     defaultSpawn: { tx: 6, ty: 5 },
     baseTile: 'grass',
     mapKey: 'map_river',
+    foregroundOverlays: [
+      { key: 'river_canopy_fg', x: 0, y: 0, w: 768, h: 68, depth: 900 },
+    ],
     paths: [],
     solids: [
       // Lush painted northern bamboo groves (leaving NW & NE dirt trails wide open!)

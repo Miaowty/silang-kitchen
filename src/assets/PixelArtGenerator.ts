@@ -87,6 +87,9 @@ export function preloadGeneratedAssets(scene: Phaser.Scene): void {
     ['map_river', './assets/maps/river_map.png'],
     ['map_interior', './assets/maps/interior_map.png'],
     ['plaza_arch_fg', './assets/maps/plaza_arch_fg.png'],
+    ['farm_canopy_fg', './assets/maps/farm_canopy_fg.png'],
+    ['forest_canopy_fg', './assets/maps/forest_canopy_fg.png'],
+    ['river_canopy_fg', './assets/maps/river_canopy_fg.png'],
     // Nano Banana Crop Stages & Combat/Weather FX
     ['crop_seed', './assets/fx/crop_seed.png'],
     ['crop_sprout', './assets/fx/crop_sprout.png'],
@@ -583,5 +586,132 @@ export function generateSeamlessTilesAndProps(scene: Phaser.Scene): void {
     c.fillRect(0, 1, 1, 1);
     c.fillRect(5, 1, 1, 1);
     c.fillRect(1, 2, 4, 1);
+  });
+
+  // Soft multi-lobe cumulus cloud shadow for drifting outdoor cloud cover
+  makeFx('fx_cloud_shadow', 96, 56, (c) => {
+    const lobes = [
+      [34, 30, 26, 17],
+      [54, 26, 28, 19],
+      [66, 32, 22, 15],
+      [44, 34, 30, 16],
+    ];
+    for (const [cx, cy, rx, ry] of lobes) {
+      const grad = c.createRadialGradient(cx, cy, 4, cx, cy, rx);
+      grad.addColorStop(0, 'rgba(22, 30, 20, 0.24)');
+      grad.addColorStop(0.65, 'rgba(22, 30, 20, 0.14)');
+      grad.addColorStop(1, 'rgba(22, 30, 20, 0)');
+      c.fillStyle = grad;
+      c.beginPath();
+      c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+  });
+
+  // 10x6 2-frame flapping pixel bird (neutral cream/brown-edge silhouette, tint for Maya sparrow or coastal tern)
+  makeFx('fx_bird_0', 10, 6, (c) => {
+    c.fillStyle = '#3b2113';
+    c.fillRect(0, 1, 2, 1);
+    c.fillRect(8, 1, 2, 1);
+    c.fillStyle = '#e8dcc8';
+    c.fillRect(1, 2, 3, 1);
+    c.fillRect(6, 2, 3, 1);
+    c.fillRect(3, 3, 4, 1);
+    c.fillStyle = '#ffffff';
+    c.fillRect(4, 3, 2, 1);
+    c.fillStyle = '#3b2113';
+    c.fillRect(4, 4, 2, 1);
+  });
+  makeFx('fx_bird_1', 10, 6, (c) => {
+    c.fillStyle = '#3b2113';
+    c.fillRect(0, 4, 2, 1);
+    c.fillRect(8, 4, 2, 1);
+    c.fillStyle = '#e8dcc8';
+    c.fillRect(1, 3, 3, 1);
+    c.fillRect(6, 3, 3, 1);
+    c.fillRect(3, 2, 4, 1);
+    c.fillStyle = '#ffffff';
+    c.fillRect(4, 2, 2, 1);
+    c.fillStyle = '#3b2113';
+    c.fillRect(4, 3, 2, 1);
+  });
+
+  // Downward-flaring warm trapezoidal lantern light cone for BlendModes.ADD interior beams
+  makeFx('fx_light_cone', 48, 72, (c) => {
+    const grad = c.createLinearGradient(0, 0, 0, 72);
+    grad.addColorStop(0, 'rgba(255, 224, 140, 0.56)');
+    grad.addColorStop(0.55, 'rgba(255, 204, 108, 0.22)');
+    grad.addColorStop(1, 'rgba(255, 186, 84, 0)');
+    c.fillStyle = grad;
+    c.beginPath();
+    c.moveTo(18, 0);
+    c.lineTo(30, 0);
+    c.lineTo(48, 72);
+    c.lineTo(0, 72);
+    c.closePath();
+    c.fill();
+  });
+
+  // 9x8 crisp pixel-art heart (petted/fed livestock & delighted Karinderya guests)
+  makeFx('fx_heart', 9, 8, (c) => {
+    const rows = [
+      '.##...##.',
+      '#RR#.#RR#',
+      '#WWR#RRR#',
+      '#WRRRRRR#',
+      '.#RRRRR#.',
+      '..#RRR#..',
+      '...#R#...',
+      '....#....',
+    ];
+    const pal: Record<string, string> = {
+      '#': '#2b1810',
+      R: '#ee5b5b',
+      W: '#ffb8b8',
+    };
+    rows.forEach((r, y) => {
+      [...r].forEach((ch, x) => {
+        if (pal[ch]) {
+          c.fillStyle = pal[ch];
+          c.fillRect(x, y, 1, 1);
+        }
+      });
+    });
+  });
+
+  // 24x16 exact 2.00x floating lotus lily pad (world display 12x8)
+  makeFx('fx_lily_pad', 24, 16, (c) => {
+    const drawPx = (x: number, y: number, w: number, h: number, col: string) => {
+      c.fillStyle = col;
+      c.fillRect(x * 2, y * 2, w * 2, h * 2);
+    };
+    // Subtle dark submerged rim
+    drawPx(2, 1, 8, 1, '#24593e');
+    drawPx(1, 2, 10, 4, '#24593e');
+    drawPx(2, 6, 8, 1, '#24593e');
+    // Outer deep green pad
+    drawPx(2, 2, 8, 4, '#2e6e48');
+    drawPx(3, 1, 6, 6, '#2e6e48');
+    // Sunlit inner pad body
+    drawPx(3, 2, 6, 3, '#5ea153');
+    drawPx(2, 3, 7, 2, '#5ea153');
+    drawPx(4, 2, 3, 1, '#84c966');
+    // Classic V-notch cutout showing turquoise river water
+    drawPx(8, 3, 3, 1, '#3aaec0');
+    drawPx(9, 2, 2, 1, '#2f8ea4');
+    // Tiny 3px pink lotus blossom
+    drawPx(3, 2, 2, 1, '#f598b6');
+    drawPx(4, 1, 1, 1, '#ffd6e4');
+    drawPx(4, 2, 1, 1, '#ffe88a');
+  });
+
+  // 28x20 feathered warm golden rectangular window glow for BlendModes.ADD Barrio houses
+  makeFx('fx_window_glow', 28, 20, (c) => {
+    const grad = c.createRadialGradient(14, 10, 2, 14, 10, 14);
+    grad.addColorStop(0, 'rgba(255, 224, 132, 0.88)');
+    grad.addColorStop(0.55, 'rgba(255, 198, 92, 0.45)');
+    grad.addColorStop(1, 'rgba(255, 174, 68, 0)');
+    c.fillStyle = grad;
+    c.fillRect(0, 0, 28, 20);
   });
 }
